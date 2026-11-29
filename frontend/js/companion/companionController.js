@@ -203,10 +203,10 @@ class CompanionController {
     this.state.orbState = orbState;
     const defaults = {
       idle: 'Ready — Ask anything or tap Mic',
-      listening: 'Listening...',
+      listening: 'Listening — speak now',
       thinking: 'Thinking...',
-      speaking: 'Speaking...',
-      error: this.state.errorMessage || 'Error occurred — Retry',
+      speaking: 'Speaking — tap orb to interrupt',
+      error: this.state.errorMessage || 'Error — tap to retry',
     };
     this.state.statusLabel = customLabel || defaults[orbState] || defaults.idle;
   }
@@ -404,7 +404,8 @@ class CompanionController {
     this.state.streamingSources = [];
     this.state.lastFailedPrompt = text;
     this.state.lastFailedMode = mode;
-    this._syncOrbState('thinking', mode === 'brief' ? 'Preparing briefing...' : 'Thinking...');
+    const thinkLabel = mode === 'brief' ? 'Preparing briefing...' : mode === 'narrate' ? 'Checking live session...' : 'Thinking...';
+    this._syncOrbState('thinking', thinkLabel);
     this._emit('stream-start');
 
     const req = createCompanionStreamRequest({

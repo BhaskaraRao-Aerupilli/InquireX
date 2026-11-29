@@ -317,11 +317,11 @@ export class SpeechRecognitionService {
           if (normalized >= 0.08) {
             this.speechDetected = true;
             this.lastSpeechAt = now;
-          } else if (this.speechDetected && now - this.lastSpeechAt > 1700) {
-            // Auto-endpoint cleanly after user pauses ~1.7s post-speech
+          } else if (this.speechDetected && now - this.lastSpeechAt > 2400) {
+            // Auto-endpoint cleanly after user pauses ~2.4s post-speech (longer = fewer cut-offs)
             this.stop();
             return;
-          } else if (!this.speechDetected && now - this.recordingStartedAt > 10000) {
+          } else if (!this.speechDetected && now - this.recordingStartedAt > 12000) {
             this.stop('No speech detected.');
             return;
           }

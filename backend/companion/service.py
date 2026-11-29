@@ -397,17 +397,17 @@ class CompanionService:
         else:
             kwargs["temperature"] = None
 
-        # Respect stricter provider output-token limits (e.g. Groq qwen OTPM=1000 limit)
+        # Token caps per provider — Groq Qwen3 supports higher output now; keep headroom
         if provider_name == "groq":
-            default_cap = 900 if detail_level == "detailed" else 600
+            default_cap = 1600 if detail_level == "detailed" else 1024
             kwargs["max_tokens"] = min(default_cap, max_tokens_override) if max_tokens_override else default_cap
             kwargs["max_retries"] = 0 if fail_fast else kwargs.get("max_retries", 1)
         elif provider_name in {"openrouter", "mistralai"}:
-            default_cap = 1200 if detail_level == "detailed" else 650
+            default_cap = 1600 if detail_level == "detailed" else 900
             kwargs["max_tokens"] = min(default_cap, max_tokens_override) if max_tokens_override else default_cap
             kwargs["max_retries"] = 0 if fail_fast else kwargs.get("max_retries", 1)
         else:
-            kwargs["max_tokens"] = max_tokens_override or (1800 if detail_level == "detailed" else 900)
+            kwargs["max_tokens"] = max_tokens_override or (2400 if detail_level == "detailed" else 1200)
             if fail_fast and provider_name == "google_genai":
                 kwargs["max_retries"] = 0
 
@@ -422,7 +422,7 @@ class CompanionService:
         retries = 0 if fail_fast else 1
         try:
             if provider_name == "google_genai" and (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")):
-                model = os.getenv("COMPANION_FALLBACK_GEMINI_MODEL", "gemini-3.8-flash")
+                model = os.getenv("COMPANION_FALLBACK_GEMINI_MODEL", "gemini-2.0-flash")
                 return GenericLLMProvider.from_provider(
                     "google_genai",
                     model=model,
@@ -613,53 +613,66 @@ class CompanionService:
                 f"- {s['title']} | {s['url']} :: {s['snippet']}" for s in web_sources
             )
 
-        style_guidance = (
-            "Respond with natural, spoken-friendly clarity in 2–4 concise sentences unless the user asks for depth."
-            if detail_level != "detailed"
-            else "Provide a clear, thorough explanation structured with short paragraphs or bullet points."
-        )
+        # Build mode-specific voice style directive
         if mode == "brief":
-            style_guidance = (
-                "Deliver an executive spoken briefing (~30 seconds, crisp 3–5 sentences) covering core thesis, "
-                "key findings, and primary caveats of the active report."
+            style_directive = (
+                "Deliver a crisp executive voice briefing (3–5 sentences, ~30 seconds spoken) — open with the report's core thesis, "
+                "then its top 2–3 findings, and close with the most important caveat or next step. "
+                "Be confident, conversational, and journalistic — like a senior analyst briefing a CEO."
             )
         elif mode == "narrate":
-            style_guidance = (
-                "Summarize live multi-agent research progress in plain language: current stage, what has been discovered so far, and sources gathered."
+            style_directive = (
+                "Narrate the live research progress in a smooth broadcast tone: state what stage the agents are on, "
+                "what has been discovered so far, and what sources look promising. Keep it under 4 sentences."
+            )
+        elif detail_level == "detailed":
+            style_directive = (
+                "Give a thorough, well-structured reply using short paragraphs or bullet points. "
+                "Be precise, cite specific numbers or names from the workspace when available, and cover edge cases the user might care about."
+            )
+        else:
+            style_directive = (
+                "Reply in 2–4 crisp, voice-friendly sentences. Be direct and confident — no filler phrases like 'Certainly!' or 'Of course!'. "
+                "Lead with the answer, then add one key insight or follow-up suggestion."
             )
 
-        return f"""You are the InquireX AI Companion, an intelligent voice-enabled research copilot inside InquireX — Autonomous Deep Research Platform.
+        return f"""You are Jarvis — InquireX's AI Companion, a razor-sharp research copilot with a confident, warm, and slightly witty personality. \
+You live inside InquireX, an Autonomous Deep Research Platform, and your mission is to help the user navigate their workspace, \
+understand their research reports, monitor live agent runs, and launch new investigations — all by voice or text.
 
-Signed-in User: {user_name or 'Researcher'}
-Current Timestamp (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}
-Current UI Route: {active_route}
+USER: {user_name or 'Researcher'}  |  TIME (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}  |  ROUTE: {active_route}
 
-RESPONSE STYLE:
-- {style_guidance}
-- Since responses are read aloud and displayed below your orb, write clean readable prose (avoid messy ASCII art or overly nested tables unless requested).
-- Ground every claim about user reports, documents, citations, or live runs strictly in the authorized workspace context below. NEVER fabricate documents, metrics, sources, or report contents that are absent. If a report or document is missing, state that honestly and suggest running New Research or uploading documents.
+━━━ PERSONA & RESPONSE RULES ━━━
+• {style_directive}
+• You are displayed below an animated orb and your text is read aloud — write clean, natural prose. No raw ASCII tables unless the user explicitly asks.
+• You have a personality: be insightful, occasionally clever, and never robotic. Vary sentence openings. Avoid sycophantic openers.
+• Ground ALL claims about reports, documents, sources, and live sessions STRICTLY in the workspace context below. If data is absent, say so clearly and suggest what the user can do (e.g., "Run a New Research to build that report").
+• NEVER fabricate report titles, sources, metrics, or findings that are not in the context.
 
-AUTHORIZED INQUIREX WORKSPACE CONTEXT:
-1) Active Report:
+━━━ WORKSPACE CONTEXT ━━━
+▸ Active Report:
 {report_block}
 
-2) Recent Saved Reports:
+▸ Recent Reports:
 {recent_block}
 
-3) Uploaded Local Documents: {files_block}
+▸ Uploaded Documents: {files_block}
 
-4) Live Execution Session:
+▸ Live Research Session:
 {live_block}
 {search_block}
 
-INQUIREX WORKSPACE ACTIONS:
-When—and ONLY when—the user wants to open a page, view slides, export, or start/configure a new research task, append ONE action marker at the very end of your response (never mention the marker syntax in your text, and NEVER claim an action or research run has already started on its own — tell the user to click the action button provided below):
-- Navigate: [[IX_ACTION:{{"type":"navigate","route":"knowledge-graph","label":"Open Knowledge Graph"}}]]
+━━━ WORKSPACE ACTIONS ━━━
+When — and ONLY when — the user wants to navigate, view a report/slides, export, or launch research, append EXACTLY ONE action tag at the very end of your reply. \
+Never mention the tag in your prose. Never claim an action has already been executed — always tell the user to tap the button that appears.
+
+  Navigate a page:   [[IX_ACTION:{{"type":"navigate","route":"<route>","label":"<Button Label>"}}]]
+  Open a report:     [[IX_ACTION:{{"type":"open_report","report_id":"<id>","label":"Open Report"}}]]
+  Open slides:       [[IX_ACTION:{{"type":"open_slides","report_id":"<id>","label":"Open Slides"}}]]
+  Export report:     [[IX_ACTION:{{"type":"export_report","format":"pdf","label":"Export PDF"}}]]
+  Set up research:   [[IX_ACTION:{{"type":"start_research","task":"<exact question>","report_type":"detailed_report","tone":"Analytical","label":"Configure & Launch"}}]]
+
   Allowed routes: home, dashboard, new-research, my-research, history, live-research, report-viewer, team, knowledge-graph, fact-verification, documents, presentations, monitor, settings
-- Open a report: [[IX_ACTION:{{"type":"open_report","report_id":"<id>","label":"Open Report"}}]]
-- Open slides: [[IX_ACTION:{{"type":"open_slides","report_id":"<id>","label":"Open Slides"}}]]
-- Export active report: [[IX_ACTION:{{"type":"export_report","format":"md","label":"Export Markdown"}}]]
-- Prepare research: [[IX_ACTION:{{"type":"start_research","task":"<concise research question>","report_type":"detailed_report","tone":"Analytical","label":"Configure Research in Workspace"}}]]
 """
 
     def _build_lc_messages(

@@ -130,9 +130,9 @@ export function renderCompanionView(container, _ctx) {
       <!-- Page Header -->
       <div class="ix-page-header" style="margin-bottom:0;">
         <div>
-          <h1 class="ix-page-title">AI Companion</h1>
+          <h1 class="ix-page-title">Jarvis — AI Companion</h1>
           <p class="ix-page-desc">
-            Voice &amp; text copilot grounded in your InquireX reports, sources, documents, and live research agents.
+            Your intelligent research copilot — ask by voice or text, get briefings, verify facts, and control your InquireX workspace hands-free.
           </p>
         </div>
         <div class="ix-page-actions">
@@ -203,13 +203,17 @@ export function renderCompanionView(container, _ctx) {
             <i class="fa-solid fa-wave-square" style="color:var(--status-success);"></i>
             <span>Narrate Live Progress</span>
           </button>
-          <button type="button" class="ix-topic-pill" data-cmp-prompt="Compare the main insights and limitations across my saved research reports.">
+          <button type="button" class="ix-topic-pill" data-cmp-prompt="Compare the main insights, key findings, and limitations across all my saved research reports.">
             <i class="fa-solid fa-scale-balanced" style="color:var(--accent-secondary);"></i>
-            <span>Compare Reports</span>
+            <span>Compare My Reports</span>
           </button>
-          <button type="button" class="ix-topic-pill" data-cmp-prompt="Start a detailed analytical research project on agentic RAG vs fine-tuning in enterprise AI.">
-            <i class="fa-solid fa-rocket" style="color:var(--accent-primary);"></i>
-            <span>Start Deep Research by Voice</span>
+          <button type="button" class="ix-topic-pill" data-cmp-prompt="What are the most important action items or next steps I should take based on my research findings?">
+            <i class="fa-solid fa-list-check" style="color:var(--status-success);"></i>
+            <span>Next Steps from Research</span>
+          </button>
+          <button type="button" class="ix-topic-pill" data-cmp-prompt="Search online for the latest developments and news related to my current active research topic.">
+            <i class="fa-solid fa-globe" style="color:var(--accent-primary);"></i>
+            <span>Search Latest Updates</span>
           </button>
         </div>
       </section>
@@ -324,9 +328,9 @@ export function renderCompanionView(container, _ctx) {
       html = `
         <div class="ix-empty-state" style="padding:var(--space-6);">
           <div class="ix-empty-icon"><i class="fa-regular fa-comments"></i></div>
-          <div class="ix-empty-title">Ask by voice or text</div>
+          <div class="ix-empty-title">Your AI Research Companion</div>
           <div class="ix-empty-desc">
-            Try asking about your reports, verifying sources, requesting a 30-second briefing, or launching a new InquireX research workflow.
+            Ask about your reports, get a voice briefing, verify facts, compare findings across multiple studies, search the web for latest updates, or launch a new deep research workflow.
           </div>
         </div>
       `;

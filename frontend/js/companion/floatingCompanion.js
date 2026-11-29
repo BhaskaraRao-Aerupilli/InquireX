@@ -79,7 +79,7 @@ export class FloatingCompanionWidget {
         <header class="ix-cmp-drawer-header">
           <div style="display:flex; align-items:center; gap:8px; min-width:0;">
             <span class="ix-ws-dot ${s.orbState === 'speaking' || s.orbState === 'listening' ? 'connected' : ''}" id="ixCmpFabStatusDot"></span>
-            <strong style="font-size:var(--text-sm); color:var(--text-primary);">AI Companion</strong>
+            <strong style="font-size:var(--text-sm); color:var(--text-primary);">Jarvis · AI Companion</strong>
           </div>
           <div style="display:flex; align-items:center; gap:4px;">
             <button type="button" id="ixCmpDrawerMute" class="ix-icon-btn ix-icon-btn-sm" title="Mute / Unmute Voice">
@@ -225,7 +225,7 @@ export class FloatingCompanionWidget {
     }
 
     if (!html) {
-      html = `<p class="ix-help" style="text-align:center; margin:8px 0;">Tap the orb or ask anything about your research workspace.</p>`;
+      html = `<p class="ix-help" style="text-align:center; margin:8px 0; font-size:12px; line-height:1.5;">Ask anything about your research.<br>Tap the orb or mic to speak.</p>`;
     }
 
     feed.innerHTML = html;

@@ -132,7 +132,9 @@ class CompanionServiceTests(unittest.TestCase):
             service._build_provider("detailed")
             _, kw = mock_fp.call_args
             self.assertNotIn("verbose", kw)
-            self.assertLessEqual(kw["max_tokens"], 900)
+            # Token cap raised to 1600 for detailed/groq to allow richer responses
+            self.assertLessEqual(kw["max_tokens"], 2000)
+            self.assertGreater(kw["max_tokens"], 500)
 
     def test_quick_web_search_skips_workspace_queries(self):
         service = CompanionService()
