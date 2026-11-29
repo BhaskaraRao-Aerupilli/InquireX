@@ -60,6 +60,60 @@ def has_entity_overlap(content: str, title: str, source: str, core_entities: lis
     return any(re.search(r'\b' + re.escape(entity) + r'\b', blob) for entity in core_entities)
 
 
+def select_candidate_chunks_for_embedding(
+    documents: list[dict],
+    query: str,
+    core_entities: list[str],
+    *,
+    max_doc_chars: int = 16000,
+    max_chunks: int = 20,
+    chunk_size: int = 1000,
+    chunk_overlap: int = 100,
+) -> list[dict]:
+    """Lexically pre-rank split chunks so CPU/API embeddings only score top candidates."""
+    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    query_tokens = [t for t in re.findall(r"[a-zA-Z0-9_\-]+", (query or "").lower()) if t not in STOPWORDS and len(t) >= 2]
+    candidates: list[tuple[float, dict]] = []
+
+    for doc in documents or []:
+        raw = str(doc.get("raw_content", "") or "")
+        if not raw.strip():
+            continue
+        if len(raw) > max_doc_chars:
+            head_len = int(max_doc_chars * 0.75)
+            tail_len = max_doc_chars - head_len
+            raw = raw[:head_len] + "\n...\n" + raw[-tail_len:]
+
+        title = str(doc.get("title", "") or "")
+        source = doc.get("source") or doc.get("url") or ""
+        title_lower = title.lower()
+        chunks = splitter.split_text(raw) if len(raw) > chunk_size else [raw]
+
+        for idx, ch in enumerate(chunks):
+            ch_lower = ch.lower()
+            entity_hits = sum(1 for ent in core_entities if ent in ch_lower or ent in title_lower)
+            token_hits = sum(1 for tok in query_tokens if tok in ch_lower)
+            # Small positional bias favors executive intro chunks when scores tie
+            score = entity_hits * 3.0 + token_hits * 1.0 + max(0.0, 0.5 - idx * 0.03)
+            candidates.append(
+                (
+                    score,
+                    {
+                        "url": source,
+                        "source": source,
+                        "title": title,
+                        "raw_content": ch,
+                    },
+                )
+            )
+
+    if len(candidates) <= max_chunks:
+        return [item for _, item in candidates]
+
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in candidates[:max_chunks]]
+
+
 
 class VectorstoreCompressor:
     """Retrieves and compresses context from a vector store.
@@ -229,11 +283,26 @@ class ContextCompressor:
                     )
             return self.prompt_family.pretty_print_docs(direct_docs, max_results)
 
-        # Standard path: use compression for large content
-        compressed_docs = self.__get_contextual_retriever()
-        if cost_callback:
-            cost_callback(estimate_embedding_cost(model=OPENAI_EMBEDDING_MODEL, docs=self.documents))
-        relevant_docs = await asyncio.to_thread(compressed_docs.invoke, query, **self.kwargs)
+        # Standard path: lexically pre-filter oversized pages down to top candidate chunks before vector compression
+        max_doc_chars = int(os.environ.get("MAX_CONTENT_CHARS", "16000"))
+        max_embed_chunks = int(os.environ.get("MAX_CHUNKS_TO_EMBED", "20"))
+        filtered_candidates = select_candidate_chunks_for_embedding(
+            self.documents,
+            query,
+            core_entities,
+            max_doc_chars=max_doc_chars,
+            max_chunks=max_embed_chunks,
+        )
+        original_docs = self.documents
+        if filtered_candidates:
+            self.documents = filtered_candidates
+        try:
+            compressed_docs = self.__get_contextual_retriever()
+            if cost_callback:
+                cost_callback(estimate_embedding_cost(model=OPENAI_EMBEDDING_MODEL, docs=self.documents))
+            relevant_docs = await asyncio.to_thread(compressed_docs.invoke, query, **self.kwargs)
+        finally:
+            self.documents = original_docs
 
         # RAG Context Validation: Filter out chunks with 0 entity overlap
         validated_docs = []

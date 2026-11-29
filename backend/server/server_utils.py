@@ -38,45 +38,40 @@ class CustomLogsHandler:
         sanitized_filename = sanitize_filename(f"task_{int(time.time())}_{task}")
         self.log_file = os.path.join("outputs", f"{sanitized_filename}.json")
         self.timestamp = datetime.now().isoformat()
-        # Initialize log file with metadata
+        self._write_lock = asyncio.Lock()
+        self.log_data = {
+            "timestamp": self.timestamp,
+            "events": [],
+            "content": {
+                "query": "",
+                "sources": [],
+                "context": [],
+                "report": "",
+                "costs": 0.0,
+            },
+        }
         os.makedirs("outputs", exist_ok=True)
-        with open(self.log_file, 'w') as f:
-            json.dump({
-                "timestamp": self.timestamp,
-                "events": [],
-                "content": {
-                    "query": "",
-                    "sources": [],
-                    "context": [],
-                    "report": "",
-                    "costs": 0.0
-                }
-            }, f, indent=2)
+        self._flush_sync()
+
+    def _flush_sync(self) -> None:
+        with open(self.log_file, 'w', encoding='utf-8') as f:
+            json.dump(self.log_data, f)
 
     async def send_json(self, data: Dict[str, Any]) -> None:
-        """Store log data and send to websocket"""
-        # Send to websocket for real-time display
+        """Store log data and send to websocket without blocking the event loop on JSON reloads."""
         if self.websocket:
             await self.websocket.send_json(data)
-            
-        # Read current log file
-        with open(self.log_file, 'r') as f:
-            log_data = json.load(f)
-            
-        # Update appropriate section based on data type
-        if data.get('type') == 'logs':
-            log_data['events'].append({
-                "timestamp": datetime.now().isoformat(),
-                "type": "event",
-                "data": data
-            })
-        else:
-            # Update content section for other types of data
-            log_data['content'].update(data)
-            
-        # Save updated log file
-        with open(self.log_file, 'w') as f:
-            json.dump(log_data, f, indent=2)
+
+        async with self._write_lock:
+            if data.get('type') == 'logs':
+                self.log_data['events'].append({
+                    "timestamp": datetime.now().isoformat(),
+                    "type": "event",
+                    "data": data,
+                })
+            else:
+                self.log_data['content'].update(data)
+            await asyncio.to_thread(self._flush_sync)
 
 
 class Researcher:
@@ -257,9 +252,11 @@ async def handle_chat_command(websocket, data: str):
         })
 
 async def generate_report_files(report: str, filename: str) -> Dict[str, str]:
-    pdf_path = await write_md_to_pdf(report, filename)
-    docx_path = await write_md_to_word(report, filename)
-    md_path = await write_text_to_md(report, filename)
+    pdf_path, docx_path, md_path = await asyncio.gather(
+        write_md_to_pdf(report, filename),
+        write_md_to_word(report, filename),
+        write_text_to_md(report, filename),
+    )
     return {"pdf": pdf_path, "docx": docx_path, "md": md_path}
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -119,8 +120,25 @@ async def lifespan(app: FastAPI):
             logger.info("InquireX API ready - local fallback active (data/reports.json); run backend/server/supabase_reports.sql in Supabase SQL Editor for DB persistence")
     except Exception:
         logger.info("InquireX API ready")
+
+    # Pre-warm FastEmbed model asynchronously during normal server startup (skip during test runs)
+    if "unittest" not in sys.modules and "pytest" not in sys.modules:
+        async def _warm_embeddings():
+            try:
+                from inquirex.memory.embeddings import FastEmbeddings
+                await asyncio.to_thread(FastEmbeddings, os.getenv("EMBEDDING", "BAAI/bge-small-en-v1.5").split(":", 1)[-1])
+                logger.info("FastEmbed model warmed in cache")
+            except Exception as warm_exc:
+                logger.debug(f"FastEmbed warmup skipped: {warm_exc}")
+
+        warm_task = None
+        if os.getenv("EMBEDDING", "fastembed:BAAI/bge-small-en-v1.5").startswith("fastembed"):
+            warm_task = asyncio.create_task(_warm_embeddings())
+
     yield
     # Shutdown
+    if "warm_task" in locals() and warm_task and not warm_task.done():
+        warm_task.cancel()
     logger.info("Research API shutting down")
 
 # App initialization

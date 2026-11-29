@@ -23,21 +23,42 @@ Supported providers:
 """
 
 import os
+import threading
 from typing import Any
 from langchain_core.embeddings import Embeddings
 
+_FASTEMBED_CACHE: dict[str, Any] = {}
+_FASTEMBED_INIT_LOCK = threading.Lock()
+_FASTEMBED_EMBED_LOCK = threading.Lock()
+
+
 class FastEmbeddings(Embeddings):
-    """Fast, local CPU embedding using ONNX Runtime with zero API keys required."""
+    """Fast, local CPU embedding using ONNX Runtime with singleton model caching."""
+
     def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5"):
         from fastembed import TextEmbedding
-        model = model_name if model_name and model_name not in ("default", "fastembed") else "BAAI/bge-small-en-v1.5"
-        self.model = TextEmbedding(model_name=model)
+
+        model = (
+            model_name
+            if model_name and model_name not in ("default", "fastembed")
+            else "BAAI/bge-small-en-v1.5"
+        )
+        with _FASTEMBED_INIT_LOCK:
+            cached = _FASTEMBED_CACHE.get(model)
+            if cached is None:
+                cached = TextEmbedding(model_name=model)
+                _FASTEMBED_CACHE[model] = cached
+            self.model = cached
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [list(vec) for vec in self.model.embed(texts)]
+        if not texts:
+            return []
+        with _FASTEMBED_EMBED_LOCK:
+            return [list(vec) for vec in self.model.embed(texts)]
 
     def embed_query(self, text: str) -> list[float]:
-        return list(next(self.model.embed([text])))
+        with _FASTEMBED_EMBED_LOCK:
+            return list(next(self.model.embed([text])))
 
 OPENAI_EMBEDDING_MODEL = os.environ.get(
     "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
