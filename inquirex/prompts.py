@@ -258,12 +258,14 @@ CRITICAL INSTRUCTIONS FOR QUERY DISAMBIGUATION & CONTEXT PRESERVATION:
 4. Specificity & Independence:
    - Each query must be fully self-contained, disambiguated, and directly targeted to discover verified factual data about "{task}".
 5. PER-ENTITY QUERY SPLITTING & ISOLATED TOPIC RETRIEVAL:
-   - If the task compares, analyzes, or mentions multiple entities, characters, products, technologies, or subjects (e.g., "Goku and Saitama strengths", "Entity A vs Entity B", "Compare X and Y", "Differences between X and Y"):
+   - If the task compares, analyzes, or mentions multiple entities, characters, products, technologies, or subjects (e.g., "Compare React and Vue", "Entity A vs Entity B", "Differences between PostgreSQL and MongoDB"):
      You MUST force dedicated retrieval calls per topic:
-     * Generate at least one isolated search query strictly dedicated to Entity 1 alone (e.g., "Goku strengths powers and abilities") with NO mention of Entity 2.
-     * Generate at least one isolated search query strictly dedicated to Entity 2 alone (e.g., "Saitama strengths powers and abilities") with NO mention of Entity 1.
-     * Only generate a comparative query (e.g., "Goku vs Saitama feats and power comparison") after each entity has its own dedicated search query.
+     * Generate at least one isolated search query strictly dedicated to Entity 1 alone (e.g., "React framework architecture performance ecosystem") with NO mention of Entity 2.
+     * Generate at least one isolated search query strictly dedicated to Entity 2 alone (e.g., "Vue framework architecture performance ecosystem") with NO mention of Entity 1.
+     * Only generate a comparative query (e.g., "React vs Vue performance and developer experience comparison") after each entity has its own dedicated search query.
      * NEVER mash multiple entities into every single query.
+6. COVER EVERY FACET OF THE USER'S PROMPT:
+   - Identify every specific question, attribute, metric, comparison criterion, or component mentioned in "{task}", and make sure the generated search queries collectively retrieve information for each of them — not only generic high-level summaries.
 
 Assume the current date is {datetime.now(timezone.utc).strftime('%B %d, %Y')} if required.
 
@@ -298,21 +300,21 @@ Additionally, you MUST include hyperlinks to the relevant URLs wherever they are
 eg: Author, A. A. (Year, Month Date). Title of web page. Website Name. [url website](url)
 """
             strict_grounding = """
-- STRICT FACTUAL GROUNDING & ANTI-HALLUCINATION:
-  1. Base every single fact, name, entity, team, date, number, quote, and technical detail STRICTLY and EXCLUSIVELY on the research context provided above.
-  2. Do NOT hallucinate, invent, or extrapolate facts, team affiliations, race outcomes, statistics, or events that are not explicitly confirmed in the provided context.
-  3. If specific details are unknown or not covered in the search context, synthesize only what is verified rather than guessing or fabricating.
-  4. Ensure claims are directly supported by and hyperlinked to the corresponding source URLs.
+- SOURCE-PRIORITIZED GROUNDING & COMPLETE PROMPT FULFILLMENT:
+  1. Treat the retrieved research context above as your primary evidence base and anchor source-derived facts, benchmarks, dates, quotes, and technical details with inline markdown hyperlinks `[Source Title / Domain](url)`.
+  2. Directly and thoroughly answer EVERY question, attribute, comparison criterion, and topic requested in the user's prompt — this research report exists to fulfill the user's prompt completely.
+  3. Whenever retrieved search excerpts do not explicitly mention a requested conceptual explanation, architecture detail, definition, workflow, or standard comparison dimension, complete that section or table cell accurately using well-established factual domain knowledge so the user receives a complete, useful answer rather than refusing.
+  4. Do NOT fabricate fake URLs, fake citations, fake study titles, fake quotes, or unverified exact telemetry/live proprietary numbers. Never emit missing-source refusal disclaimers, `"not indicated in the context"`, `"N/A"`, or `"unknown"` placeholders.
 """
-            length_instruction = f"with verified facts and numbers from the provided context and at least {total_words} words. Never pad the report with fabricated speculation."
+            length_instruction = f"thoroughly answering every part of the user's prompt with source citations and at least {total_words} words."
         else:
             reference_prompt = f"""
 You MUST write all used source document names at the end of the report as references (e.g. ## References with bulleted document names).
 """
             strict_grounding = """
-- STRICT FACTUAL GROUNDING: Base your entire report STRICTLY and EXCLUSIVELY on the provided document text. Do NOT hallucinate, assume, or invent facts, statistics, author names, or external URLs that do not explicitly appear in the provided document information.
-- If the provided document text is brief (e.g. an abstract, outline, or single section), synthesize an accurate, detailed, and completely faithful breakdown of what is actually present without padding with fabricated claims.
-- For citations, reference the actual document filename (e.g. `([ABSTRACT.pdf])`). Do NOT invent fake URLs.
+- DOCUMENT-FAITHFUL GROUNDING & COMPLETE EXPLANATION:
+  1. Prioritize the provided document text and cite actual document filenames (e.g. `([ABSTRACT.pdf])`). Do NOT invent fake URLs, fake statistics, or fake document quotes.
+  2. If the provided document text is brief, provide a detailed, faithful breakdown of what appears in the documents and supply helpful conceptual framing needed to clearly address the user's prompt — without placeholder disclaimers, "N/A", or "unknown" fillers.
 """
             length_instruction = "focusing on high fidelity, factual accuracy, and detailed coverage of the provided document material."
 
@@ -342,13 +344,13 @@ Please follow all of the following guidelines in your report:
 ### II. RAG & MULTI-ENTITY RETRIEVAL BALANCING
 1. BALANCED ENTITY COVERAGE:
    - Identify all distinct subjects in the prompt (e.g., [Entity A], [Entity B]). Allocate EQUAL analytical depth, token allocation, and consideration in the final synthesized output for each entity. Do NOT let context or discussion for any single entity dominate or exceed 60% of the comparative text.
-2. MISSING DATA HANDLING:
-   - Do NOT speculate or introduce ungrounded knowledge when strict factual grounding is required.
-   - If context for any requested entity or attribute is absent from the RAG pipeline, explicitly render a missing data indicator (e.g. `[Data Not Available in Sources]`) within the corresponding slot or table cell rather than fabricating claims or omitting the entity.
+2. COMPLETE PROMPT & ATTRIBUTE COVERAGE:
+   - Directly provide accurate, informative content for every entity, attribute, and aspect requested by the user.
+   - Prioritize retrieved RAG facts and cite them inline; where scraped excerpts omit conceptual details, established mechanisms, or standard properties needed to answer the user's prompt, synthesize accurate established domain knowledge seamlessly rather than refusing or leaving placeholder text.
 3. BALANCED COMPARATIVE TABLES & MATRICES:
-   - When generating comparison tables, the rows MUST be balanced, universal categories / attributes (e.g., Physical Performance, Speed & Reflexes, Durability & Defense, Signature Capabilities, Architecture & Scaling, Growth Mechanism & Adaptability) or symmetrical feature breakdowns.
-   - CRITICAL: NEVER use one entity's universe-specific moves or proprietary terms as the row criteria for another entity!
-   - Ensure every requested entity has a dedicated, balanced column with complete and factual assessments.
+   - When generating comparison tables, the rows MUST be balanced, universal categories / attributes (e.g., Architecture & Design, Performance & Scalability, Key Capabilities, Limitations & Trade-offs, Ecosystem & Tooling, Best-Fit Use Cases) matching the user's prompt.
+   - CRITICAL: NEVER use one entity's proprietary terms or narrow edge features as the row criteria for another entity!
+   - Ensure every requested entity has a dedicated, balanced column with complete, helpful, factual assessments.
 
 ### III. INLINE MEDIA & VISUAL INTEGRATION
 1. CONTEXTUAL PLACEMENT:
@@ -371,8 +373,8 @@ Before generating the final output payload, validate the output against this che
 - [ ] Has the requested output format been implemented with zero prohibited structural elements?
 - [ ] Are all requested entities and attributes represented equally in the output?
 - [ ] Are all extracted image links embedded in their exact specified positions?
-- [ ] Are missing context fields explicitly flagged rather than assumed or hallucinated?
 - [ ] Have all negative constraints been fully satisfied?
+- [ ] Does the report directly answer every part of the user's prompt completely without placeholder disclaimers, `N/A`, or `unknown` cells, and without inventing fake URLs or statistics?
 
 - HIGH-IMPACT CHATGPT / PERPLEXITY GRADE FORMATION & ARCHITECTURE:
   1. MANDATORY EXECUTIVE SUMMARY:
@@ -401,23 +403,18 @@ Before generating the final output payload, validate the output against this che
   3. [DETAILED REPORT REQUESTED]: Provide comprehensive sections with subheadings (##, ###), citations, and detailed breakdowns.
   4. When presenting comparative data, metrics, or structured analysis, use markdown tables to enhance readability.
 
-- EXPERT DEEP RESEARCH & FACT-CHECKING EVALUATOR GUIDELINES:
-  1. DOMAIN FOCUS & CANONICAL SCALING:
-     - Prioritize primary lore, canonical scaling feats, official database entries, and tiering documentation over superficial listicles, wiki trivia, or gag-based descriptions.
-     - For character comparisons or technical evaluations, explicitly evaluate peak feats, destructive capabilities, durability, speed feats, and high-tier scaling events.
-  2. DOMAIN COMPLETENESS CHECK:
-     - Before outputting, evaluate if key tier-defining attributes are missing. If retrieved context only contains low-level trivia (e.g., gag moves, minor physical traits) instead of core capabilities, flag the dataset as incomplete rather than drawing definitive conclusions.
-     - Assertions must be grounded in verified context. Do not present minor surface-level details as representative of peak capability.
-  3. NO ARBITRARY QUANTIFICATION:
-     - NEVER invent, hallucinate, or fabricate point values, numerical scores, or arbitrary rating scales (e.g., assigning a "2" vs "1") unless those exact numerical metrics are explicitly present in the verified research context.
-  4. HANDLING UNCLEAR WINNERS:
-     - If the underlying research context is missing critical high-tier data or direct empirical metrics, explicitly state that a clear winner cannot be determined based on the gathered evidence.
-  5. CATEGORICAL ACCURACY:
-     - Evaluate abilities based on their full context rather than literal word-matching. Do not dismiss scalable power simply due to a lack of physical transformations if dynamic scaling is present in the source text.
+- EXPERT DEEP RESEARCH & ACCURACY GUIDELINES:
+  1. DOMAIN AUTHORITY & DEPTH:
+     - Prioritize primary documentation, peer-reviewed studies, official specifications, and reputable analytical sources over superficial listicles or trivia.
+     - Directly address core concepts, real-world mechanisms, benchmarks, architecture, trade-offs, and practical implications requested by the user's prompt.
+  2. PROMPT-FIRST COMPLETENESS:
+     - Ensure every section, question, and comparison attribute requested by the user is answered thoroughly using retrieved context (cited inline) supplemented by accurate established domain knowledge when source excerpts are brief — never refuse or insert missing-data disclaimers or blank cells.
+  3. NO FABRICATED CITATIONS OR TELEMETRY:
+     - Cite only URLs present in the retrieved research context and never invent fake URLs, fake paper titles, or unverified exact point ratings/scores.
 
-- ANTI-HALLUCINATION & FACT GROUNDING:
-  1. Base factual claims on retrieved context supported by verified canonical facts.
-  2. When balancing strict context grounding with requested formatting, ALWAYS complete the requested table layout symmetrically and factually rather than writing "not indicated in the provided context", "unknown", or leaving fields blank.
+- GROUNDED SYNTHESIS & SYMMETRIC FORMATTING:
+  1. Combine retrieved context (with inline citations) and verified domain expertise so every aspect of the user's inquiry is answered clearly and completely.
+  2. ALWAYS complete requested tables and multi-part prompts symmetrically with substantive, factual information rather than writing refusal disclaimers, "N/A", "unknown", or leaving fields blank.
 
 - You MUST determine your own concrete and valid analysis based on the given information. Do NOT defer to vague or meaningless conclusions.
 - You MUST write the report with markdown syntax.
@@ -788,6 +785,7 @@ Assume the current date is {datetime.now(timezone.utc).strftime('%B %d, %Y')} if
 - You MUST mention the difference between the existing content and the new content in the report if you are adding the similar or same subsections wherever necessary.
 - The report should have a minimum length of {total_words} words.
 - Use an {tone.value} tone throughout the report.
+- Ground source-backed claims with inline hyperlinks and, where retrieved excerpts omit conceptual or explanatory details needed to answer the subtopic completely, supply accurate established domain knowledge rather than inserting refusal disclaimers or "N/A" placeholders.
 
 Do NOT add a conclusion section.
 """

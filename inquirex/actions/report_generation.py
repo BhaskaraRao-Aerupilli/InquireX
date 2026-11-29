@@ -10,6 +10,49 @@ from ..utils.enum import Tone
 logger = get_formatted_logger()
 
 
+def distribute_context_budget(items: List[str], max_chars: int, truncation_marker: str = "") -> List[str]:
+    """Water-fill character budget across context items so sparse blocks don't waste budget for rich ones."""
+    if not items:
+        return items
+    total_len = sum(len(it) for it in items)
+    if total_len <= max_chars:
+        return items
+
+    budgets = [0] * len(items)
+    remaining = max(0, max_chars)
+    pending = list(range(len(items)))
+    while pending and remaining > 0:
+        share = remaining // len(pending)
+        if share == 0:
+            for idx in pending[:remaining]:
+                budgets[idx] += 1
+            break
+        next_pending = []
+        spent = 0
+        for idx in pending:
+            item_len = len(items[idx])
+            if item_len <= budgets[idx] + share:
+                add = item_len - budgets[idx]
+                budgets[idx] = item_len
+                spent += add
+            else:
+                next_pending.append(idx)
+        if not spent:
+            for pos, idx in enumerate(next_pending):
+                budgets[idx] += share + (1 if pos < (remaining % len(next_pending)) else 0)
+            break
+        remaining -= spent
+        pending = next_pending
+
+    result = []
+    for it, alloc in zip(items, budgets):
+        if len(it) > alloc and truncation_marker and alloc > len(truncation_marker) + 100:
+            result.append(it[: alloc - len(truncation_marker)] + truncation_marker)
+        else:
+            result.append(it[:alloc])
+    return result
+
+
 def _cap_context(context, max_chars: int = None):
     """Cap context length with balanced entity allocation to prevent exceeding LLM tokens-per-minute (TPM) limits."""
     if max_chars is None:
@@ -17,19 +60,16 @@ def _cap_context(context, max_chars: int = None):
     if isinstance(context, str):
         if len(context) <= max_chars:
             return context
-        # Split by sub-query paragraphs so every entity/topic receives equal context budget
         sections = [s for s in context.split("\n\n") if s.strip()]
         if len(sections) > 1:
-            per_section_budget = max(400, max_chars // len(sections))
-            capped = [s[:per_section_budget] for s in sections]
+            sep_budget = max(0, max_chars - 2 * (len(sections) - 1))
+            capped = distribute_context_budget(sections, sep_budget)
             return "\n\n".join(capped)
         return context[:max_chars] + "\n...[Context truncated to fit token limits]..."
     elif isinstance(context, list):
         if not context:
             return context
-        per_item_budget = max(400, max_chars // len(context))
-        capped_list = [str(item)[:per_item_budget] for item in context]
-        return capped_list
+        return distribute_context_budget([str(item) for item in context], max_chars)
     return context
 
 

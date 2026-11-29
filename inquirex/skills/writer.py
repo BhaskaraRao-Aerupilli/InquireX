@@ -4,6 +4,7 @@ This module provides the ReportGenerator class that handles report
 writing, including introductions, conclusions, and subtopic management.
 """
 
+import asyncio
 import json
 import re
 import logging
@@ -22,6 +23,25 @@ from ..utils.llm import construct_subtopics
 
 
 logger = logging.getLogger(__name__)
+
+
+def _build_entity_re_retrieval_query(entity: str, original_query: str, all_entities: list[str]) -> str:
+    """Build a targeted follow-up search query combining an entity with the user's actual prompt focus."""
+    focus = (original_query or "").strip()
+    for other in all_entities:
+        focus = re.sub(r'\b' + re.escape(other) + r'\b', ' ', focus, flags=re.IGNORECASE)
+    # Strip boilerplate command/formatting phrasing while keeping the user's topic attributes intact
+    focus = re.sub(
+        r'\b(?:compare|comparison|differences?|similarities|between|versus|vs\.?|and|with|in|of|for|the|a|an|give\s+me|show\s+me|tell\s+me|table|form|format|markdown|report|that\'?s\s+it|please)\b',
+        ' ',
+        focus,
+        flags=re.IGNORECASE,
+    )
+    focus = re.sub(r'[^\w\s\-/+]', ' ', focus)
+    tokens = [tok for tok in focus.split() if len(tok) >= 2]
+    if tokens:
+        return f"{entity} {' '.join(tokens[:10])}".strip()
+    return f"{entity} key features specifications overview"
 
 
 class ReportGenerator:
@@ -99,39 +119,55 @@ class ReportGenerator:
         if entities and len(entities) >= 2:
             # 1. Even Matrix Check: verify facts/metrics exist for EVERY subject
             _ctx_str = "\n".join(context) if isinstance(context, list) else str(context or "")
+            generic_modifiers = {"python", "java", "javascript", "new", "open", "the", "web", "app", "api"}
+            sparse_entities = []
             for ent in entities:
-                ent_hits = len(re.findall(r'\b' + re.escape(ent) + r'\b', _ctx_str, re.IGNORECASE))
-                # Check character volume dedicated to this entity
+                pattern_terms = [re.escape(ent)]
+                for tok in ent.split():
+                    if len(tok) >= 4 and tok.lower() not in generic_modifiers:
+                        pattern_terms.append(re.escape(tok))
+                ent_regex = r'\b(?:' + "|".join(dict.fromkeys(pattern_terms)) + r')\b'
+                ent_hits = len(re.findall(ent_regex, _ctx_str, re.IGNORECASE))
                 ent_chars = sum(
                     len(c) for c in (context if isinstance(context, list) else [_ctx_str])
-                    if re.search(r'\b' + re.escape(ent) + r'\b', str(c), re.IGNORECASE)
+                    if re.search(ent_regex, str(c), re.IGNORECASE)
                 )
                 if ent_hits < 3 or ent_chars < 500:
-                    if self.researcher.verbose:
+                    sparse_entities.append((ent, ent_hits))
+
+            if sparse_entities:
+                if self.researcher.verbose:
+                    for ent, ent_hits in sparse_entities:
                         await stream_output(
                             "logs",
                             "even_matrix_re_retrieval",
                             f"⚖️ Even Matrix Guard: Context for '{ent}' is sparse/missing ({ent_hits} occurrences). Triggering targeted re-retrieval...",
                             self.researcher.websocket,
                         )
-                    try:
-                        targeted_sub_query = f"{ent} peak feats destructive capabilities durability speed stats scaling overview"
-                        re_retrieved = await self.researcher.research_conductor._process_sub_query(
-                            targeted_sub_query,
-                            query_domains=getattr(self.researcher, "query_domains", [])
+                query_domains = getattr(self.researcher, "query_domains", [])
+                re_results = await asyncio.gather(
+                    *(
+                        self.researcher.research_conductor._process_sub_query(
+                            _build_entity_re_retrieval_query(ent, self.researcher.query, entities),
+                            query_domains=query_domains,
                         )
-                        if re_retrieved:
-                            if isinstance(context, list):
-                                if isinstance(re_retrieved, list):
-                                    context.extend(re_retrieved)
-                                else:
-                                    context.append(str(re_retrieved))
+                        for ent, _ in sparse_entities
+                    ),
+                    return_exceptions=True,
+                )
+                for (ent, _), re_retrieved in zip(sparse_entities, re_results):
+                    if isinstance(re_retrieved, Exception):
+                        logger.warning(f"Targeted re-retrieval for '{ent}' failed: {re_retrieved}")
+                        continue
+                    if re_retrieved:
+                        if isinstance(context, list):
+                            if isinstance(re_retrieved, list):
+                                context.extend(re_retrieved)
                             else:
-                                context = str(context) + "\n\n" + str(re_retrieved)
-                            self.researcher.context = context
-                            _ctx_str = "\n".join(context) if isinstance(context, list) else str(context or "")
-                    except Exception as e:
-                        logger.warning(f"Targeted re-retrieval for '{ent}' failed: {e}")
+                                context.append(str(re_retrieved))
+                        else:
+                            context = str(context) + "\n\n" + str(re_retrieved)
+                self.researcher.context = context
 
             # 2. Entity Balancing: Equal token allocation + 60% ceiling
             context = balance_multi_entity_context(context, entities, max_ratio=0.60)

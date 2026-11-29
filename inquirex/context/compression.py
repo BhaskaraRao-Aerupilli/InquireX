@@ -66,26 +66,28 @@ def select_candidate_chunks_for_embedding(
     core_entities: list[str],
     *,
     max_doc_chars: int = 16000,
-    max_chunks: int = 20,
+    max_chunks: int = 24,
     chunk_size: int = 1000,
     chunk_overlap: int = 100,
 ) -> list[dict]:
-    """Lexically pre-rank split chunks so CPU/API embeddings only score top candidates."""
+    """Lexically pre-rank split chunks with source diversity so embeddings score the most relevant candidates."""
     splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     query_tokens = [t for t in re.findall(r"[a-zA-Z0-9_\-]+", (query or "").lower()) if t not in STOPWORDS and len(t) >= 2]
-    candidates: list[tuple[float, dict]] = []
+    scan_chars = max(max_doc_chars, 36000)
+    candidates: list[tuple[float, str, dict]] = []
 
-    for doc in documents or []:
+    for doc_idx, doc in enumerate(documents or []):
         raw = str(doc.get("raw_content", "") or "")
         if not raw.strip():
             continue
-        if len(raw) > max_doc_chars:
-            head_len = int(max_doc_chars * 0.75)
-            tail_len = max_doc_chars - head_len
+        if len(raw) > scan_chars:
+            head_len = int(scan_chars * 0.70)
+            tail_len = scan_chars - head_len
             raw = raw[:head_len] + "\n...\n" + raw[-tail_len:]
 
         title = str(doc.get("title", "") or "")
         source = doc.get("source") or doc.get("url") or ""
+        source_key = source or title or f"doc-{doc_idx}"
         title_lower = title.lower()
         chunks = splitter.split_text(raw) if len(raw) > chunk_size else [raw]
 
@@ -98,6 +100,7 @@ def select_candidate_chunks_for_embedding(
             candidates.append(
                 (
                     score,
+                    source_key,
                     {
                         "url": source,
                         "source": source,
@@ -108,10 +111,23 @@ def select_candidate_chunks_for_embedding(
             )
 
     if len(candidates) <= max_chunks:
-        return [item for _, item in candidates]
+        return [item for _, _, item in candidates]
 
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-    return [item for _, item in candidates[:max_chunks]]
+    candidates.sort(key=lambda entry: entry[0], reverse=True)
+    # Seed the best chunk per distinct source first so large pages don't starve other retrieved URLs
+    selected: list[dict] = []
+    seen_sources: set[str] = set()
+    remainder: list[dict] = []
+    for _, source_key, item in candidates:
+        if source_key not in seen_sources and len(selected) < max_chunks:
+            seen_sources.add(source_key)
+            selected.append(item)
+        else:
+            remainder.append(item)
+
+    if len(selected) < max_chunks:
+        selected.extend(remainder[: max_chunks - len(selected)])
+    return selected
 
 
 
@@ -263,29 +279,28 @@ class ContextCompressor:
         if total_chars < chunk_threshold and len(self.documents) <= max_results:
             # Fast path: filter by entity relevance before converting to Documents
             direct_docs = []
+            fallback_docs = []
             for doc in self.documents[:max_results]:
                 content = doc.get('raw_content', '') or ''
                 title = doc.get('title', '') or ''
                 source = doc.get('source') or doc.get('url') or ''
+                doc_obj = Document(
+                    page_content=content,
+                    metadata={"title": title, "source": source},
+                )
+                fallback_docs.append(doc_obj)
                 if has_entity_overlap(content, title, source, core_entities):
-                    direct_docs.append(
-                        Document(
-                            page_content=content,
-                            metadata={
-                                "title": title,
-                                "source": source,
-                            },
-                        )
-                    )
+                    direct_docs.append(doc_obj)
                 else:
                     logger.warning(
                         f"RAG Filter: Dropping chunk with 0 entity overlap for query '{query}': title='{title}', source='{source}'"
                     )
-            return self.prompt_family.pretty_print_docs(direct_docs, max_results)
+            chosen_docs = direct_docs or fallback_docs
+            return self.prompt_family.pretty_print_docs(chosen_docs, max_results)
 
         # Standard path: lexically pre-filter oversized pages down to top candidate chunks before vector compression
         max_doc_chars = int(os.environ.get("MAX_CONTENT_CHARS", "16000"))
-        max_embed_chunks = int(os.environ.get("MAX_CHUNKS_TO_EMBED", "20"))
+        max_embed_chunks = int(os.environ.get("MAX_CHUNKS_TO_EMBED", "24"))
         filtered_candidates = select_candidate_chunks_for_embedding(
             self.documents,
             query,
@@ -304,7 +319,7 @@ class ContextCompressor:
         finally:
             self.documents = original_docs
 
-        # RAG Context Validation: Filter out chunks with 0 entity overlap
+        # RAG Context Validation: Filter out chunks with 0 entity overlap, falling back to semantic/lexical matches instead of empty context
         validated_docs = []
         for doc in relevant_docs:
             content = doc.page_content or ''
@@ -316,6 +331,18 @@ class ContextCompressor:
                 logger.warning(
                     f"RAG Filter: Dropping compressed chunk with 0 entity overlap for query '{query}': title='{title}', source='{source}'"
                 )
+
+        if not validated_docs and relevant_docs:
+            validated_docs = relevant_docs[:max_results]
+        elif not validated_docs and filtered_candidates:
+            validated_docs = [
+                Document(
+                    page_content=item.get("raw_content", ""),
+                    metadata={"title": item.get("title", ""), "source": item.get("source", "")},
+                )
+                for item in filtered_candidates[: min(max_results, 4)]
+                if item.get("raw_content")
+            ]
 
         return self.prompt_family.pretty_print_docs(validated_docs, max_results)
 

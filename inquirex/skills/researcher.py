@@ -26,6 +26,8 @@ from ..actions.agent_creator import choose_agent
 
 from ..actions.query_processing import get_search_results, plan_research_outline, extract_multi_entity_sub_queries
 
+from ..actions.report_generation import distribute_context_budget
+
 from ..actions.utils import stream_output
 
 from ..document import DocumentLoader, LangChainDocumentLoader, OnlineDocumentLoader
@@ -785,33 +787,25 @@ class ResearchConductor:
 
             if valid_contexts:
 
-                # II.1 & II.3 Balanced Multi-Entity Context Allocation:
-
-                # Allocate equal character budget to every sub-query so each entity receives equal representation
+                # Balanced Multi-Entity Context Allocation: distribute unused budget from shorter sub-queries to richer ones
 
                 max_chars = int(os.environ.get("MAX_CONTEXT_CHARS", "12000"))
 
-                per_query_budget = max(1200, max_chars // len(valid_contexts))
+                raw_items = [str(c).strip() for c in valid_contexts]
 
-                balanced_contexts = []
+                sep_overhead = 2 * max(0, len(raw_items) - 1)
 
-                for c in valid_contexts:
+                target_budget = max(800, max_chars - sep_overhead)
 
-                    c_str = str(c)
+                per_query_budget = max(1200, target_budget // len(raw_items))
 
-                    if len(c_str) > per_query_budget:
-
-                        balanced_contexts.append(c_str[:per_query_budget] + "\n...[Context budget preserved for remaining entities]...")
-
-                    else:
-
-                        balanced_contexts.append(c_str)
+                balanced_contexts = distribute_context_budget(raw_items, target_budget, truncation_marker="\n...")
 
                 combined_context = "\n\n".join(balanced_contexts)
 
                 self.logger.info(
 
-                    f"[Context Vector Audit] Verified {len(valid_contexts)}/{len(sub_queries)} sub-query context buffers symmetrically balanced ({per_query_budget} chars/query budget). Total characters: {len(combined_context)}"
+                    f"[Context Vector Audit] Verified {len(valid_contexts)}/{len(sub_queries)} sub-query context buffers balanced (~{per_query_budget} chars base budget). Total characters: {len(combined_context)}"
 
                 )
 

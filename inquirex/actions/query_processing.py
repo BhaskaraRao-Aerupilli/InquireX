@@ -168,145 +168,138 @@ def disambiguate_sub_queries(sub_queries: List[str], parent_query: str) -> List[
 
 
 
-def extract_multi_entity_sub_queries(query: str) -> List[str]:
+def _extract_entities_and_aspect(query: str) -> tuple[List[str], str]:
+    """Extract genuine comparative entities and separate comparison criteria/aspect phrases.
 
-    """Force dedicated retrieval calls per topic for multi-entity or comparative queries.
-
-
-
-    Instead of passing multi-entity queries together (e.g. 'Goku and Saitama strengths'),
-
-    splits the subjects so the pipeline executes isolated searches (e.g. 'Goku strengths',
-
-    'Saitama strengths') before combining them into the final prompt context.
-
+    Prevents criteria lists (e.g. 'Compare FastAPI and Django across async support,
+    built-in admin, performance, and learning curve') from being mistaken for entities.
     """
-
     if not query or not query.strip():
-
-        return []
-
-
+        return [], ""
 
     clean_q = query.strip()
 
-    # Strip common leading inquiry verbs
+    # 1. Explicit bracketed notation: [Entity A: Goku], [Entity B: Saitama] or [React] vs [Vue]
+    bracketed = re.findall(r'\[(?:Entity\s+[A-Za-z0-9]+:\s*)?([^\]]+)\]', clean_q)
+    if len(bracketed) >= 2:
+        aspect_tail = re.sub(r'\[[^\]]+\]', ' ', clean_q)
+        aspect_tail = re.sub(r'\b(?:vs\.?|versus|v\.|and|compare|between)\b', ' ', aspect_tail, flags=re.IGNORECASE)
+        aspect_tail = " ".join(aspect_tail.split())
+        return [b.strip() for b in bracketed if b.strip()], aspect_tail
 
-    stripped = re.sub(
-
-        r'^(?:please\s+)?(?:compare\s+(?:and\s+contrast\s+)?|differences?\s+between\s+|comparison\s+between\s+|similarities\s+and\s+differences\s+between\s+)',
-
-        '',
-
+    # 2. Informational prefix without explicit comparison -> single-topic query
+    has_explicit_comp = bool(re.search(
+        r'\b(?:vs\.?|versus|v\.|compare|comparison|differences?\s+between|similarities\s+and\s+differences|pros\s+and\s+cons)\b',
         clean_q,
+        re.IGNORECASE,
+    ))
+    topic_prefix = bool(re.search(
+        r'^(?:latest\s+developments\s+in|developments\s+in|overview\s+of|summary\s+of|guide\s+to|impact\s+of|future\s+of|history\s+of|trends\s+in|state\s+of)\s+',
+        clean_q,
+        re.IGNORECASE,
+    ))
+    if topic_prefix and not has_explicit_comp:
+        return [], ""
 
+    # 3. Strip leading command verbs and trailing format clauses
+    clean_q = re.sub(
+        r'^(?:can\s+you\s+)?(?:please\s+)?(?:give\s+me|show\s+me|tell\s+me\s+about|tell\s+me|list|provide|generate|what\s+are|what\s+is\s+the|find|display|compare\s+(?:and\s+contrast\s+)?|compare)\s+(?:a\s+|an\s+|the\s+)?',
+        '',
+        clean_q,
         flags=re.IGNORECASE,
-
     ).strip()
 
+    trailing_pattern = r'\s+(?:in\s+(?:a\s+)?table(?:\s+(?:form|format))?|as\s+(?:a\s+)?table|in\s+markdown\s+table|table\s+form(?:at)?|that\'?s\s+it|that\s+is\s+it|that\s+is\s+all|only|just|thanks?|please|\.)+$'
+    while True:
+        m = re.search(trailing_pattern, clean_q, flags=re.IGNORECASE)
+        if not m:
+            break
+        clean_q = clean_q[:m.start()].strip()
 
-
-    # Pattern 1: 'X vs Y' or 'X versus Y' with optional aspect
-
-    m_vs = re.search(
-
-        r'^(.*?)\s+(?:vs\.?|versus|v\.)\s+(.*?)(?:\s+(?:in|on|regarding|for|with\s+respect\s+to)\s+(.*))?$',
-
-        stripped,
-
+    # 4. Detach comparison criteria clauses BEFORE splitting entities on ',' and 'and'
+    criteria_aspect = ""
+    criteria_match = re.search(
+        r'\s+(?:across|in\s+terms\s+of|based\s+on|focusing\s+on|covering|regarding|with\s+respect\s+to)\s+(.+)$',
+        clean_q,
         flags=re.IGNORECASE,
-
     )
+    if criteria_match and re.search(r'\b(?:vs\.?|versus|v\.|and)\b|,', clean_q[:criteria_match.start()], re.IGNORECASE):
+        criteria_aspect = criteria_match.group(1).strip()
+        clean_q = clean_q[:criteria_match.start()].strip()
+    else:
+        for_on_match = re.search(
+            r'^(.+?\b(?:vs\.?|versus|v\.)\s+.+?)\s+(?:for|on|by)\s+(.+)$',
+            clean_q,
+            flags=re.IGNORECASE,
+        )
+        if for_on_match:
+            criteria_aspect = for_on_match.group(2).strip()
+            clean_q = for_on_match.group(1).strip()
 
-    if m_vs:
-
-        e1 = m_vs.group(1).strip()
-
-        rest = m_vs.group(2).strip()
-
-        aspect = (m_vs.group(3) or "").strip()
-
-        words = rest.split()
-
-        if len(words) > 1 and not aspect:
-
-            e2 = words[0]
-
-            aspect = " ".join(words[1:])
-
-        else:
-
-            e2 = rest
-
-        if e1 and e2 and len(e1.split()) <= 5 and len(e2.split()) <= 5:
-
-            aspect_suffix = f" {aspect}".strip() if aspect else " peak feats destructive capabilities durability speed scaling"
-
-            return [
-
-                f"{e1} {aspect_suffix}".strip(),
-
-                f"{e2} {aspect_suffix}".strip(),
-
-                f"{e1} vs {e2} {aspect}".strip(),
-
-            ]
-
-
-
-    # Pattern 2: Multi-entity with 'and' or comma: 'X and Y [aspect]', 'X, Y, and Z [aspect]'
+    # 5. Strip leading/trailing subject aspect nouns
+    leading_aspect = re.match(
+        r'^(?:the\s+)?(strengths|weaknesses|powers|abilities|feats|features|differences|similarities|comparison|pros\s+and\s+cons|overview|performance)\s+(?:of|between|in|for)\s+(.+)$',
+        clean_q,
+        flags=re.IGNORECASE,
+    )
+    if leading_aspect:
+        if not criteria_aspect:
+            criteria_aspect = leading_aspect.group(1).strip()
+        clean_q = leading_aspect.group(2).strip()
 
     aspect_words = [
-
-        "strengths", "weaknesses", "powers", "abilities", "feats", "features",
-
-        "pros and cons", "performance", "stats", "specs", "camera", "architecture",
-
-        "speed", "comparison", "overview", "market share", "battery life"
-
+        'strengths and weaknesses', 'pros and cons', 'strengths', 'weaknesses', 'powers', 'abilities',
+        'feats', 'features', 'performance', 'stats', 'specs', 'camera', 'architecture',
+        'speed', 'comparison', 'overview', 'market share', 'battery life', 'differences', 'similarities',
     ]
-
-    found_aspect = ""
-
-    lower_stripped = stripped.lower()
-
-    for aw in aspect_words:
-
-        if lower_stripped.endswith(aw):
-
-            found_aspect = stripped[-len(aw):]
-
-            stripped = stripped[:-len(aw)].strip()
-
+    while True:
+        matched = False
+        lower_q = clean_q.lower()
+        for aw in aspect_words:
+            if lower_q.endswith(' ' + aw) or lower_q == aw:
+                if not criteria_aspect:
+                    criteria_aspect = clean_q[-len(aw):].strip()
+                clean_q = clean_q[:-len(aw)].strip()
+                clean_q = re.sub(r'\s+(?:in|of|for|on|with|regarding|and|or|&)$', '', clean_q, flags=re.IGNORECASE).strip()
+                matched = True
+                break
+        if not matched:
             break
 
-
-
-    parts = re.split(r'\s+(?:vs\.?|versus)\s+|\s*,\s*(?:and\s+)?|\s+and\s+', stripped, flags=re.IGNORECASE)
-
+    # 6. Split remaining entity phrase on vs, comma, and
+    parts = re.split(r'\s+(?:vs\.?|versus|v\.)\s+|\s*,\s*(?:and\s+)?|\s+and\s+', clean_q, flags=re.IGNORECASE)
     parts = [p.strip() for p in parts if p.strip()]
 
+    skip_non_entities = {'both', 'each', 'all', 'comparison', 'features', 'benefits', 'differences', 'similarities', 'overview'}
+    cleaned: List[str] = []
+    for p in parts:
+        p_clean = re.sub(r'^(?:the\s+)?', '', p, flags=re.IGNORECASE).strip()
+        for aw in aspect_words:
+            if p_clean.lower().endswith(' ' + aw):
+                p_clean = p_clean[:-len(aw) - 1].strip()
+        if p_clean and len(p_clean.split()) <= 4 and p_clean.lower() not in skip_non_entities:
+            cleaned.append(p_clean.title() if p_clean.islower() else p_clean)
+
+    if len(cleaned) >= 2:
+        return cleaned, criteria_aspect
+
+    return [], ""
 
 
-    if len(parts) >= 2 and all(len(p.split()) <= 5 for p in parts):
+def extract_multi_entity_sub_queries(query: str) -> List[str]:
+    """Generate focused per-entity and comparative sub-queries using the user's actual criteria."""
+    entities, aspect_text = _extract_entities_and_aspect(query)
+    if len(entities) < 2:
+        return []
 
-        suffix = f" {found_aspect}".strip() if found_aspect else " peak feats destructive capabilities durability speed scaling"
+    aspect_clean = re.sub(r'[^\w\s\-/+]', ' ', aspect_text or "")
+    aspect_clean = re.sub(r'\b(?:and|or|the|of|with|its|their)\b', ' ', aspect_clean, flags=re.IGNORECASE)
+    aspect_tokens = [tok for tok in aspect_clean.split() if len(tok) >= 2]
+    aspect_suffix = " ".join(aspect_tokens[:8]) if aspect_tokens else "key features architecture overview"
 
-        queries = [f"{p} {suffix}".strip() for p in parts]
-
-        comp = f"{parts[0]} vs {parts[1]}"
-
-        if found_aspect:
-
-            comp += f" {found_aspect}"
-
-        queries.append(comp)
-
-        return queries
-
-
-
-    return []
+    sub_queries = [f"{ent} {aspect_suffix}".strip() for ent in entities[:3]]
+    sub_queries.append(f"{' vs '.join(entities[:2])} {aspect_suffix}".strip())
+    return sub_queries
 
 
 
@@ -315,204 +308,9 @@ def extract_multi_entity_sub_queries(query: str) -> List[str]:
 
 
 def identify_distinct_entities(query: str) -> List[str]:
-
-    """Identify distinct comparative subjects in the query.
-
-
-
-    Recognizes bracketed notation (e.g., [Entity A: Goku], [Entity B: Saitama]),
-
-    comparative conjunctions ('vs', 'versus', 'and', commas), and cleans leading/trailing
-
-    prompt framing, commands, and aspect/format keywords.
-
-
-
-    Examples:
-
-    - "give me the strengths of goku and saitama in table form that's it" -> ['Goku', 'Saitama']
-
-    - '[Entity A: Goku], [Entity B: Saitama]' -> ['Goku', 'Saitama']
-
-    - 'Compare React vs Vue vs Angular performance' -> ['React', 'Vue', 'Angular']
-
-    - 'differences between Python and JavaScript' -> ['Python', 'JavaScript']
-
-    """
-
-    if not query or not query.strip():
-
-        return []
-
-
-
-    clean_q = query.strip()
-
-
-
-    # 1. Bracketed entity notation: [Entity A: Goku], [Entity B: Saitama] or [Goku] vs [Saitama]
-
-    bracketed = re.findall(r'\[(?:Entity\s+[A-Za-z0-9]+:\s*)?([^\]]+)\]', clean_q)
-
-    if len(bracketed) >= 2:
-
-        return [b.strip() for b in bracketed if b.strip()]
-
-
-
-    # 2. Informational prefix check without explicit comparison:
-
-    # If query starts with informational/exploratory phrase (e.g. 'Latest developments in...')
-
-    # and lacks an explicit comparative marker, it is not a comparative multi-entity query.
-
-    has_explicit_comp = bool(re.search(
-
-        r'\b(?:vs\.?|versus|v\.|compare|comparison|differences?\s+between|similarities\s+and\s+differences|pros\s+and\s+cons)\b',
-
-        clean_q,
-
-        re.IGNORECASE
-
-    ))
-
-    topic_prefix = bool(re.search(
-
-        r'^(?:latest\s+developments\s+in|developments\s+in|overview\s+of|summary\s+of|guide\s+to|impact\s+of|future\s+of|history\s+of|trends\s+in|state\s+of)\s+',
-
-        clean_q,
-
-        re.IGNORECASE
-
-    ))
-
-    if topic_prefix and not has_explicit_comp:
-
-        return []
-
-
-
-    # 3. Strip leading commands and conversational prefixes
-
-    clean_q = re.sub(
-
-        r'^(?:can\s+you\s+)?(?:please\s+)?(?:give\s+me|show\s+me|tell\s+me\s+about|tell\s+me|list|provide|generate|what\s+are|what\s+is\s+the|find|display|compare\s+(?:and\s+contrast\s+)?|compare)\s+(?:a\s+|an\s+|the\s+)?',
-
-        '',
-
-        clean_q,
-
-        flags=re.IGNORECASE
-
-    ).strip()
-
-
-
-    # 4. Strip trailing formatting and constraint markers repeatedly
-
-    trailing_pattern = r'\s+(?:in\s+(?:a\s+)?table(?:\s+(?:form|format))?|as\s+(?:a\s+)?table|in\s+markdown\s+table|table\s+form(?:at)?|that\'?s\s+it|that\s+is\s+it|that\s+is\s+all|only|just|thanks?|please|\.)+$'
-
-    while True:
-
-        m = re.search(trailing_pattern, clean_q, flags=re.IGNORECASE)
-
-        if m:
-
-            clean_q = clean_q[:m.start()].strip()
-
-        else:
-
-            break
-
-
-
-    # 5. Strip leading aspect prepositions: 'the strengths of', 'differences between', 'comparison of'
-
-    clean_q = re.sub(
-
-        r'^(?:the\s+)?(?:strengths|weaknesses|powers|abilities|feats|features|differences|similarities|comparison|pros\s+and\s+cons|overview)\s+(?:of|between|in|for)\s+',
-
-        '',
-
-        clean_q,
-
-        flags=re.IGNORECASE
-
-    ).strip()
-
-
-
-    # 6. Strip trailing aspect words and connectors
-
-    aspect_words = [
-
-        'strengths and weaknesses', 'pros and cons', 'strengths', 'weaknesses', 'powers', 'abilities',
-
-        'feats', 'features', 'performance', 'stats', 'specs', 'camera', 'architecture',
-
-        'speed', 'comparison', 'overview', 'market share', 'battery life', 'differences', 'similarities'
-
-    ]
-
-    while True:
-
-        matched = False
-
-        lower_q = clean_q.lower()
-
-        for aw in aspect_words:
-
-            if lower_q.endswith(aw):
-
-                clean_q = clean_q[:-len(aw)].strip()
-
-                clean_q = re.sub(r'\s+(?:in|of|for|on|with|regarding|and|or|&)$', '', clean_q, flags=re.IGNORECASE).strip()
-
-                matched = True
-
-                break
-
-        if not matched:
-
-            break
-
-
-
-    # 7. Split on vs, and, comma
-
-    parts = re.split(r'\s+(?:vs\.?|versus|v\.)\s+|\s*,\s*(?:and\s+)?|\s+and\s+', clean_q, flags=re.IGNORECASE)
-
-    parts = [p.strip() for p in parts if p.strip()]
-
-
-
-    cleaned = []
-
-    for p in parts:
-
-        p_clean = re.sub(r'^(?:the\s+)?', '', p, flags=re.IGNORECASE).strip()
-
-        for aw in aspect_words:
-
-            if p_clean.lower().endswith(' ' + aw):
-
-                p_clean = p_clean[:-len(aw)-1].strip()
-
-        if p_clean and len(p_clean.split()) <= 4 and p_clean.lower() not in {'both', 'each', 'all', 'comparison'}:
-
-            cleaned_entity = p_clean.title() if p_clean.islower() else p_clean
-
-            cleaned.append(cleaned_entity)
-
-
-
-    if len(cleaned) >= 2:
-
-        return cleaned
-
-
-
-    return []
+    """Identify distinct comparative subjects in the query without mistaking attribute lists for entities."""
+    entities, _ = _extract_entities_and_aspect(query)
+    return entities
 
 
 

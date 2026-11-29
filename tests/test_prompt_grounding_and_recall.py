@@ -1,0 +1,164 @@
+import asyncio
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+from langchain_core.embeddings import Embeddings
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from inquirex.actions.query_processing import (
+    extract_multi_entity_sub_queries,
+    identify_distinct_entities,
+)
+from inquirex.actions.report_generation import _cap_context, distribute_context_budget
+from inquirex.context.compression import (
+    ContextCompressor,
+    select_candidate_chunks_for_embedding,
+)
+from inquirex.prompts import PromptFamily
+from inquirex.skills.writer import _build_entity_re_retrieval_query
+from inquirex.utils.enum import ReportSource, Tone
+
+
+class _ConstantEmbeddings(Embeddings):
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [[1.0, 0.0] for _ in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return [1.0, 0.0]
+
+
+class PromptGroundingAndRecallTests(unittest.TestCase):
+    def test_report_and_subtopic_prompts_do_not_request_missing_data_placeholders(self):
+        for source in (ReportSource.Web.value, ReportSource.Local.value):
+            prompt = PromptFamily.generate_report_prompt(
+                question="Compare FastAPI and Django across async support and ecosystem",
+                context="Source: https://example.com\nFastAPI supports async ASGI.",
+                report_source=source,
+            )
+            lower = prompt.lower()
+            self.assertNotIn("data not available", lower)
+            self.assertNotIn("not available in sources", lower)
+            self.assertNotIn("not available in the sources", lower)
+            self.assertNotIn("destructive capabilities", lower)
+            self.assertNotIn("cannot be determined based on the gathered evidence", lower)
+            self.assertIn("user's prompt", lower)
+
+        subtopic_prompt = PromptFamily.generate_subtopic_report_prompt(
+            current_subtopic="Async Support",
+            existing_headers=[],
+            relevant_written_contents=[],
+            main_topic="FastAPI vs Django",
+            context="Some retrieved notes",
+            tone=Tone.Objective,
+        )
+        self.assertIn("established domain knowledge", subtopic_prompt.lower())
+
+        query_prompt = PromptFamily.generate_search_queries_prompt(
+            question="Compare FastAPI and Django performance and ORM",
+            parent_query="",
+            report_type="research_report",
+            max_iterations=3,
+        )
+        self.assertIn("COVER EVERY FACET OF THE USER'S PROMPT", query_prompt)
+        self.assertNotIn("Saitama", query_prompt)
+
+    def test_entity_re_retrieval_query_preserves_user_intent(self):
+        q1 = _build_entity_re_retrieval_query(
+            "Django",
+            "Compare FastAPI and Django performance, async support, and admin panel",
+            ["FastAPI", "Django"],
+        )
+        self.assertTrue(q1.startswith("Django "))
+        self.assertIn("performance", q1.lower())
+        self.assertIn("async", q1.lower())
+        self.assertIn("admin", q1.lower())
+        self.assertNotIn("destructive", q1.lower())
+        self.assertNotIn("FastAPI", q1)
+
+        q2 = _build_entity_re_retrieval_query("Vue", "React vs Vue", ["React", "Vue"])
+        self.assertEqual(q2, "Vue key features specifications overview")
+
+    def test_multi_entity_extraction_ignores_criteria_lists(self):
+        q = "Compare Python FastAPI and Django across async support, built-in admin, performance, learning curve, and best use cases in a table"
+        entities = identify_distinct_entities(q)
+        self.assertEqual(entities, ["Python FastAPI", "Django"])
+
+        sub_queries = extract_multi_entity_sub_queries(q)
+        self.assertEqual(len(sub_queries), 3)
+        self.assertTrue(sub_queries[0].startswith("Python FastAPI "))
+        self.assertTrue(sub_queries[1].startswith("Django "))
+        self.assertTrue(sub_queries[2].startswith("Python FastAPI vs Django "))
+        joined = " ".join(sub_queries).lower()
+        self.assertIn("async", joined)
+        self.assertNotIn("destructive", joined)
+
+        default_split = extract_multi_entity_sub_queries("React vs Vue")
+        self.assertEqual(
+            default_split,
+            [
+                "React key features architecture overview",
+                "Vue key features architecture overview",
+                "React vs Vue key features architecture overview",
+            ],
+        )
+
+    def test_lexical_prefilter_preserves_source_diversity(self):
+        dominant_doc = {
+            "url": "https://example.com/dominant",
+            "title": "FastAPI Mega Guide",
+            "raw_content": ("FastAPI FastAPI FastAPI performance async Pydantic validation. " * 220),
+        }
+        second_doc = {
+            "url": "https://example.com/benchmarks",
+            "title": "Latency Numbers",
+            "raw_content": "Benchmark throughput measurements show sub-millisecond routing overhead.",
+        }
+        third_doc = {
+            "url": "https://example.com/security",
+            "title": "OAuth2 Security",
+            "raw_content": "Built-in OAuth2 JWT dependency injection utilities simplify authentication.",
+        }
+        selected = select_candidate_chunks_for_embedding(
+            [dominant_doc, second_doc, third_doc],
+            query="FastAPI performance benchmarks security",
+            core_entities=["fastapi"],
+            max_chunks=5,
+        )
+        sources = {d["source"] for d in selected}
+        self.assertEqual(len(selected), 5)
+        self.assertIn("https://example.com/dominant", sources)
+        self.assertIn("https://example.com/benchmarks", sources)
+        self.assertIn("https://example.com/security", sources)
+
+    def test_context_compressor_falls_back_instead_of_dropping_all_chunks(self):
+        docs = [
+            {
+                "url": "https://example.com/notes",
+                "title": "Web Framework Overview",
+                "raw_content": "Starlette handles ASGI routing and middleware pipelines cleanly.",
+            }
+        ]
+        comp = ContextCompressor(documents=docs, embeddings=_ConstantEmbeddings(), similarity_threshold=0.1)
+        with patch.dict(os.environ, {"COMPRESSION_THRESHOLD": "8000"}):
+            out = asyncio.run(comp.async_get_context("UnrelatedTokenXYZ framework features", max_results=3))
+        self.assertIn("Starlette handles ASGI routing", out)
+
+    def test_distribute_context_budget_avoids_starving_paragraphs(self):
+        short_block = "Header summary."
+        rich_block = "X" * 1000
+        text = f"{short_block}\n\n{rich_block}"
+        capped = _cap_context(text, max_chars=900)
+        self.assertLessEqual(len(capped), 900)
+        self.assertTrue(capped.startswith(short_block))
+        # Rich block keeps nearly full remaining budget instead of being slashed to 400 chars
+        self.assertGreater(len(capped), 800)
+        water = distribute_context_budget(["ab", "c" * 500], 100)
+        self.assertEqual(water[0], "ab")
+        self.assertEqual(len(water[1]), 98)
+
+
+if __name__ == "__main__":
+    unittest.main()
