@@ -221,6 +221,32 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         self.assertEqual(res[0]["title"], "Anime | Fandom")
         self.assertIn("Anime portal content", res[0]["raw_content"])
 
+    def test_get_context_by_urls_plans_and_emits_subqueries(self):
+        from unittest.mock import AsyncMock
+        from inquirex.skills.researcher import ResearchConductor
+
+        fake_researcher = type("R", (), {
+            "query": "About naruto",
+            "verbose": False,
+            "websocket": None,
+            "query_domains": [],
+            "vector_store": None,
+            "scraper_manager": type("SM", (), {
+                "browse_urls": AsyncMock(return_value=[{"url": "https://example.com", "raw_content": "Naruto Uzumaki lore " * 20}]),
+            })(),
+            "context_manager": type("CM", (), {
+                "get_similar_content_by_query": AsyncMock(return_value=["Naruto Uzumaki is a shinobi."]),
+            })(),
+        })()
+        conductor = ResearchConductor(fake_researcher)
+        conductor._get_new_urls = AsyncMock(return_value=["https://example.com"])
+        conductor.plan_research = AsyncMock(return_value=["Naruto origin", "Naruto abilities"])
+
+        ctx = asyncio.run(conductor._get_context_by_urls(["https://example.com"]))
+        conductor.plan_research.assert_awaited_once()
+        self.assertEqual(conductor.researcher.context_manager.get_similar_content_by_query.await_count, 2)
+        self.assertIn("Naruto Uzumaki is a shinobi.", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

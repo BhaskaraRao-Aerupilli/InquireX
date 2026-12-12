@@ -507,13 +507,41 @@ class ResearchConductor:
 
             self.researcher.vector_store.load(scraped_content)
 
+        sub_queries = []
+        if scraped_content:
+            sub_queries = await self.plan_research(
+                self.researcher.query, getattr(self.researcher, "query_domains", None)
+            )
+            if self.researcher.verbose and sub_queries:
+                await stream_output(
+                    "logs",
+                    "subqueries",
+                    f"🗂️ I will conduct my research based on the following queries: {sub_queries}...",
+                    self.researcher.websocket,
+                    True,
+                    sub_queries,
+                )
 
-
-        context = await self.researcher.context_manager.get_similar_content_by_query(
-
-            self.researcher.query, scraped_content
-
-        )
+        if sub_queries:
+            results = await asyncio.gather(
+                *(
+                    self.researcher.context_manager.get_similar_content_by_query(
+                        sq, scraped_content
+                    )
+                    for sq in sub_queries
+                )
+            )
+            seen_chunks = set()
+            context = []
+            for chunk_list in results:
+                for chunk in (chunk_list or []):
+                    if chunk not in seen_chunks:
+                        seen_chunks.add(chunk)
+                        context.append(chunk)
+        else:
+            context = await self.researcher.context_manager.get_similar_content_by_query(
+                self.researcher.query, scraped_content
+            )
 
         return context
 

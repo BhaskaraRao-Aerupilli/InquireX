@@ -13,7 +13,21 @@ export function extractReportMetrics(reportHtml, reportMarkdown = '', sessionMet
 
   const clone = tmp.cloneNode(true);
   clone.querySelectorAll('script, style, button, svg, img, noscript').forEach((el) => el.remove());
-  const rawText = (clone.textContent || clone.innerText || '').trim();
+  // Ensure block-level elements don't concatenate adjacent words in textContent
+  clone.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6, td, th, tr, blockquote, pre, br').forEach((el) => {
+    el.insertAdjacentText('beforebegin', ' ');
+    el.insertAdjacentText('afterend', ' ');
+  });
+
+  let rawText = (clone.textContent || clone.innerText || '').trim();
+  if (!rawText && reportMarkdown) {
+    rawText = String(reportMarkdown)
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\)]+)\)/g, '$1')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .trim();
+  }
+
   const cleanWords = rawText
     .replace(/[#*_`|~>\-=+[\](){}:;]/g, ' ')
     .trim()
@@ -21,7 +35,7 @@ export function extractReportMetrics(reportHtml, reportMarkdown = '', sessionMet
     .filter((w) => /[a-zA-Z0-9\u00C0-\u024F\u4E00-\u9FFF]/.test(w));
 
   const wordCount = cleanWords.length;
-  const readTimeMinutes = wordCount > 0 ? Math.max(1, Math.round(wordCount / 240)) : 0;
+  const readTimeMinutes = wordCount > 0 ? Math.max(1, Math.round(wordCount / 200)) : 0;
 
   const citations = extractCitations(tmp, reportMarkdown);
   const h2s = Array.from(tmp.querySelectorAll('h2'));
