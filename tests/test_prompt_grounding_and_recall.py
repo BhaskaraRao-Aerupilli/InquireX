@@ -186,6 +186,41 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         conductor._get_context_by_web_search.assert_awaited_once()
         self.assertIn("Naruto is a Japanese manga series", "\n".join(ctx))
 
+    def test_scraper_falls_back_to_tavily_extract_when_bs_blocked(self):
+        from inquirex.scraper.scraper import Scraper
+        from inquirex.utils.workers import WorkerPool
+
+        pool = WorkerPool(max_workers=2)
+        scraper = Scraper(
+            urls=["https://www.fandom.com/topics/anime"],
+            user_agent="Mozilla/5.0",
+            scraper="bs",
+            worker_pool=pool,
+        )
+
+        class FakeBS:
+            def __init__(self, link, session=None, query=""):
+                pass
+
+            def scrape(self):
+                return "", [], ""
+
+        class FakeTavilyExtract:
+            def __init__(self, link, session=None):
+                pass
+
+            def scrape(self):
+                return ("Anime portal content " * 15).strip(), [], "Anime | Fandom"
+
+        with patch("inquirex.scraper.scraper.BeautifulSoupScraper", FakeBS), \
+             patch("inquirex.scraper.scraper.TavilyExtract", FakeTavilyExtract), \
+             patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
+            res = asyncio.run(scraper.run())
+
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["title"], "Anime | Fandom")
+        self.assertIn("Anime portal content", res[0]["raw_content"])
+
 
 if __name__ == "__main__":
     unittest.main()

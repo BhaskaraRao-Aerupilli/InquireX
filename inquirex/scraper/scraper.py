@@ -138,6 +138,25 @@ class Scraper:
                     )
 
                 if len(content) < 100:
+                    # Fall back to TavilyExtract for blocked (e.g. 403) or JS-rendered pages when configured
+                    import os
+                    if (
+                        scraper_name != "TavilyExtract"
+                        and self.scraper not in {"tavily_extract", "pdf", "arxiv"}
+                        and os.getenv("TAVILY_API_KEY")
+                    ):
+                        try:
+                            self.logger.info(f"Primary scraper yielded <100 chars for {link}; trying TavilyExtract fallback")
+                            fallback_scraper = TavilyExtract(link, session)
+                            fb_content, fb_images, fb_title = await asyncio.get_running_loop().run_in_executor(
+                                self.worker_pool.executor, fallback_scraper.scrape
+                            )
+                            if fb_content and len(fb_content) >= 100:
+                                content, image_urls, title = fb_content, fb_images, fb_title or title
+                        except Exception as fb_err:
+                            self.logger.debug(f"TavilyExtract fallback failed for {link}: {fb_err}")
+
+                if len(content) < 100:
                     self.logger.warning(f"Content too short or empty for {link}")
                     return {
                         "url": link,

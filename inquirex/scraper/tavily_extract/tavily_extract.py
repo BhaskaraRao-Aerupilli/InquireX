@@ -37,23 +37,28 @@ class TavilyExtract:
 
         try:
             response = self.tavily_client.extract(urls=self.link)
-            if response['failed_results']:
+            results = response.get("results") or []
+            if response.get("failed_results") and not results:
+                return "", [], ""
+            if not results:
                 return "", [], ""
 
-            # Parse the HTML content of the response to create a BeautifulSoup object for the utility functions
-            response_bs = self.session.get(self.link, timeout=4)
-            soup = BeautifulSoup(
-                response_bs.content, "lxml", from_encoding=response_bs.encoding
-            )
+            content = results[0].get("raw_content") or ""
+            image_urls = []
+            title = results[0].get("title") or ""
 
-            # Since only a single link is provided to tavily_client, the results will contain only one entry.
-            content = response['results'][0]['raw_content']
-
-            # Get relevant images using the utility function
-            image_urls = get_relevant_images(soup, self.link)
-
-            # Extract the title using the utility function
-            title = extract_title(soup)
+            # Best-effort metadata/images via session; don't discard Tavily content if direct GET is 403/blocked
+            if self.session is not None:
+                try:
+                    response_bs = self.session.get(self.link, timeout=4)
+                    if response_bs.status_code < 400:
+                        soup = BeautifulSoup(
+                            response_bs.content, "lxml", from_encoding=response_bs.encoding
+                        )
+                        image_urls = get_relevant_images(soup, self.link)
+                        title = title or extract_title(soup)
+                except Exception:
+                    pass
 
             return content, image_urls, title
 
