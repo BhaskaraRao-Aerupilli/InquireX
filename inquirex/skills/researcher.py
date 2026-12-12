@@ -298,32 +298,26 @@ class ResearchConductor:
         # Conduct research based on the source type
 
         if self.researcher.source_urls:
-
             self.logger.info("Using provided source URLs")
-
             research_data = await self._get_context_by_urls(self.researcher.source_urls)
-
-            if research_data and len(research_data) == 0 and self.researcher.verbose:
-
-                await stream_output(
-
-                    "logs",
-
-                    "answering_from_memory",
-
-                    f"🧐 I was unable to find relevant context in the provided sources...",
-
-                    self.researcher.websocket,
-
+            if not research_data:
+                self.logger.info("Provided source URLs yielded no content; falling back to web search")
+                if self.researcher.verbose:
+                    await stream_output(
+                        "logs",
+                        "fallback_web_search",
+                        "🌐 Provided source URLs could not be scraped; falling back to web search...",
+                        self.researcher.websocket,
+                    )
+                research_data = await self._get_context_by_web_search(
+                    self.researcher.query, [], self.researcher.query_domains
                 )
-
-            if self.researcher.complement_source_urls:
-
+            elif self.researcher.complement_source_urls:
                 self.logger.info("Complementing with web search")
-
-                additional_research = await self._get_context_by_web_search(self.researcher.query, [], self.researcher.query_domains)
-
-                research_data += ' '.join(additional_research)
+                additional_research = await self._get_context_by_web_search(
+                    self.researcher.query, [], self.researcher.query_domains
+                )
+                research_data = list(research_data) + list(additional_research)
 
         elif self.researcher.report_source == ReportSource.Web.value:
 

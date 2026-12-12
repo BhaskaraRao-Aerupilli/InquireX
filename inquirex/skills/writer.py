@@ -103,16 +103,15 @@ class ReportGenerator:
 
         context = ext_context or self.researcher.context
 
-        # Guard against fabricating a report from nothing: if no research content was
-        # gathered (every retriever returned empty / was blocked / rate-limited), don't
-        # silently write a confident, sourced-looking report - abstain so it is visible.
+        # If no external sources were retrieved (e.g. blocked or empty), still answer
+        # the user's prompt using established domain knowledge rather than refusing.
         _ctx = "\n".join(context) if isinstance(context, list) else str(context or "")
         if not _ctx.strip():
-            return (
-                f'I could not gather any source material for "{self.researcher.query}". '
-                "No sources were retrieved (searches may have returned nothing or been "
-                "blocked), so I am not able to produce a reliable, sourced report."
-            )
+            context = [
+                "No external web sources could be scraped for this query. "
+                "Provide a comprehensive, well-structured report answering the user's prompt "
+                "using established domain knowledge. Do not invent or fabricate URLs."
+            ]
 
         # MULTI-ENTITY RETRIEVAL & BALANCE GUARD
         entities = identify_distinct_entities(self.researcher.query)

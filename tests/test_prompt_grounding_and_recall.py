@@ -159,6 +159,33 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         self.assertEqual(water[0], "ab")
         self.assertEqual(len(water[1]), 98)
 
+    def test_blocked_source_urls_fall_back_to_web_search(self):
+        from unittest.mock import AsyncMock
+        from inquirex.skills.researcher import ResearchConductor
+
+        fake_researcher = type("R", (), {
+            "query": "About naruto",
+            "agent": "Research Agent",
+            "role": "Researcher",
+            "cfg": type("Cfg", (), {"curate_sources": False})(),
+            "context": None,
+            "verbose": False,
+            "websocket": None,
+            "retrievers": [],
+            "source_urls": ["https://www.fandom.com/topics/anime"],
+            "complement_source_urls": False,
+            "query_domains": [],
+            "report_source": "web",
+            "research_costs": 0.0,
+        })()
+        conductor = ResearchConductor(fake_researcher)
+        conductor._get_context_by_urls = AsyncMock(return_value=[])
+        conductor._get_context_by_web_search = AsyncMock(return_value=["Naruto is a Japanese manga series by Masashi Kishimoto."])
+
+        ctx = asyncio.run(conductor.conduct_research())
+        conductor._get_context_by_web_search.assert_awaited_once()
+        self.assertIn("Naruto is a Japanese manga series", "\n".join(ctx))
+
 
 if __name__ == "__main__":
     unittest.main()
