@@ -296,10 +296,13 @@ class ResearchConductor:
 
 
         # Conduct research based on the source type
+        import re
+        prompt_urls = re.findall(r"https?://[^\s<>\"')\]]+", str(self.researcher.query or ""))
+        effective_source_urls = prompt_urls if prompt_urls else self.researcher.source_urls
 
-        if self.researcher.source_urls:
-            self.logger.info("Using provided source URLs")
-            research_data = await self._get_context_by_urls(self.researcher.source_urls)
+        if effective_source_urls:
+            self.logger.info("Using provided source URLs" if not prompt_urls else "Using URL(s) extracted from prompt")
+            research_data = await self._get_context_by_urls(effective_source_urls)
             if not research_data:
                 self.logger.info("Provided source URLs yielded no content; falling back to web search")
                 if self.researcher.verbose:

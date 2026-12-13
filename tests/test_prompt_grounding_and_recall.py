@@ -342,6 +342,32 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         capped = _cap_context(telugu_text, max_chars=12000)
         self.assertLessEqual(len(capped), 6000)
 
+    def test_prompt_url_overrides_stale_source_urls(self):
+        from unittest.mock import AsyncMock
+        from inquirex.skills.researcher import ResearchConductor
+
+        fake_researcher = type("R", (), {
+            "query": "https://www.youtube.com/watch?v=NQ6gWHMvna8 about this link",
+            "agent": "Research Agent",
+            "role": "Researcher",
+            "cfg": type("Cfg", (), {"curate_sources": False})(),
+            "context": None,
+            "verbose": False,
+            "websocket": None,
+            "retrievers": [],
+            "source_urls": ["https://www.youtube.com/watch?v=OLD_VIDEO_ID"],
+            "complement_source_urls": False,
+            "query_domains": [],
+            "report_source": "sources",
+            "research_costs": 0.0,
+        })()
+        conductor = ResearchConductor(fake_researcher)
+        conductor._get_context_by_urls = AsyncMock(return_value=["New video content"])
+
+        ctx = asyncio.run(conductor.conduct_research())
+        conductor._get_context_by_urls.assert_awaited_once_with(["https://www.youtube.com/watch?v=NQ6gWHMvna8"])
+        self.assertEqual(ctx, ["New video content"])
+
 
 if __name__ == "__main__":
     unittest.main()
