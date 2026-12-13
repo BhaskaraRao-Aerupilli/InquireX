@@ -368,6 +368,45 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         conductor._get_context_by_urls.assert_awaited_once_with(["https://www.youtube.com/watch?v=NQ6gWHMvna8"])
         self.assertEqual(ctx, ["New video content"])
 
+    def test_non_streaming_report_fallback_forwards_to_websocket(self):
+        from unittest.mock import AsyncMock
+        from types import SimpleNamespace
+        from inquirex.actions.report_generation import generate_report
+
+        ws = SimpleNamespace(send_json=AsyncMock())
+        cfg = SimpleNamespace(
+            smart_llm_model="qwen/qwen3.8-27b",
+            smart_llm_provider="groq",
+            smart_token_limit=2000,
+            llm_kwargs={},
+            total_words=1000,
+            report_format="markdown",
+            language="english",
+        )
+        calls = {"n": 0}
+
+        async def fake_completion(**kwargs):
+            calls["n"] += 1
+            if kwargs.get("stream"):
+                raise RuntimeError("429 OTPM limit")
+            return "# Episode Analysis\nFallback report body."
+
+        with patch("inquirex.actions.report_generation.create_chat_completion", side_effect=fake_completion):
+            out = asyncio.run(
+                generate_report(
+                    query="test",
+                    context="some context",
+                    agent_role_prompt="system",
+                    report_type="research_report",
+                    tone=SimpleNamespace(value="Objective"),
+                    report_source="web",
+                    websocket=ws,
+                    cfg=cfg,
+                )
+            )
+        self.assertIn("Fallback report body.", out)
+        ws.send_json.assert_awaited_once_with({"type": "report", "output": out})
+
 
 if __name__ == "__main__":
     unittest.main()

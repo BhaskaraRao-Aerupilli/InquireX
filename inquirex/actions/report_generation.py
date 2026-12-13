@@ -349,6 +349,11 @@ INLINE MEDIA & VISUAL INTEGRATION RULES:
                 cost_callback=cost_callback,
                 **kwargs
             )
+            if report and websocket is not None:
+                try:
+                    await websocket.send_json({"type": "report", "output": report})
+                except Exception as ws_err:
+                    logger.debug(f"Could not forward fallback report over websocket: {ws_err}")
         except Exception as e:
             logger.error(f"Non-streaming report fallback also failed: {e}")
 
