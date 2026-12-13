@@ -25,7 +25,30 @@ from . import (
     PyMuPDFScraper,
     TavilyExtract,
     WebBaseLoaderScraper,
+    YouTubeScraper,
 )
+from .youtube.youtube import extract_youtube_video_id
+
+_BOT_WALL_MARKERS = (
+    "enable javascript",
+    "please turn on javascript",
+    "javascript is required",
+    "just a moment...",
+    "checking your browser before accessing",
+    "attention required! | cloudflare",
+    "verify you are human",
+    "access denied",
+)
+
+
+def _is_blocked_or_empty_content(content: str) -> bool:
+    if not content or len(content.strip()) < 100:
+        return True
+    if len(content) < 1500:
+        lower = content.lower()
+        if any(marker in lower for marker in _BOT_WALL_MARKERS):
+            return True
+    return False
 
 
 class Scraper:
@@ -137,7 +160,7 @@ class Scraper:
                         self.worker_pool.executor, scraper.scrape
                     )
 
-                if len(content) < 100:
+                if _is_blocked_or_empty_content(content):
                     # Fall back to TavilyExtract for blocked (e.g. 403) or JS-rendered pages when configured
                     import os
                     if (
@@ -220,6 +243,7 @@ class Scraper:
             "nodriver": NoDriverScraper,
             "tavily_extract": TavilyExtract,
             "firecrawl": FireCrawl,
+            "youtube": YouTubeScraper,
         }
 
         scraper_key = None
@@ -232,6 +256,8 @@ class Scraper:
             scraper_key = "pdf"
         elif "arxiv.org" in link:
             scraper_key = "arxiv"
+        elif extract_youtube_video_id(link):
+            scraper_key = "youtube"
         else:
             scraper_key = self.scraper
 

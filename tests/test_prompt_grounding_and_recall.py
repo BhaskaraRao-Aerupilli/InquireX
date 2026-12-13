@@ -247,6 +247,65 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         self.assertEqual(conductor.researcher.context_manager.get_similar_content_by_query.await_count, 2)
         self.assertIn("Naruto Uzumaki is a shinobi.", ctx)
 
+    def test_youtube_url_routing_and_bot_wall_fallback(self):
+        from inquirex.scraper.scraper import Scraper, _is_blocked_or_empty_content
+        from inquirex.scraper.youtube import YouTubeScraper, extract_youtube_video_id
+        from inquirex.utils.workers import WorkerPool
+
+        self.assertEqual(extract_youtube_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        self.assertEqual(extract_youtube_video_id("https://youtu.be/dQw4w9WgXcQ?t=10"), "dQw4w9WgXcQ")
+        self.assertEqual(extract_youtube_video_id("https://www.youtube.com/shorts/abc123XYZ00"), "abc123XYZ00")
+        self.assertIsNone(extract_youtube_video_id("https://example.com/article"))
+
+        self.assertTrue(_is_blocked_or_empty_content("Please turn on JavaScript and reload the page. " * 4))
+        self.assertFalse(_is_blocked_or_empty_content("Detailed technical documentation about ASGI servers. " * 6))
+
+        pool = WorkerPool(max_workers=2)
+        scraper = Scraper(
+            urls=["https://www.youtube.com/watch?v=dQw4w9WgXcQ"],
+            user_agent="Mozilla/5.0",
+            scraper="bs",
+            worker_pool=pool,
+        )
+        self.assertIs(scraper.get_scraper("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), YouTubeScraper)
+
+    def test_github_raw_and_reddit_json_helpers(self):
+        from inquirex.scraper.beautiful_soup.beautiful_soup import BeautifulSoupScraper
+
+        class FakeResp:
+            def __init__(self, status_code, text="", json_data=None):
+                self.status_code = status_code
+                self.text = text
+                self._json = json_data
+
+            def json(self):
+                return self._json
+
+        class FakeSession:
+            def get(self, url, **_kwargs):
+                if "raw.githubusercontent.com/octocat/Spoon-Knife/main/README.md" in url:
+                    return FakeResp(200, text="# Spoon-Knife\n" + ("Repository documentation details. " * 10))
+                if "reddit.com/r/python/comments/xyz/post.json" in url:
+                    return FakeResp(
+                        200,
+                        json_data=[
+                            {"data": {"children": [{"data": {"title": "FastAPI tips", "selftext": "Use async dependencies cleanly. " * 6}}]}},
+                            {"data": {"children": [{"data": {"body": "Great advice on connection pooling."}}]}},
+                        ],
+                    )
+                return FakeResp(404)
+
+        gh = BeautifulSoupScraper("https://github.com/octocat/Spoon-Knife", session=FakeSession())
+        gh_text, gh_imgs, gh_title = gh.scrape()
+        self.assertEqual(gh_title, "octocat/Spoon-Knife")
+        self.assertIn("Repository documentation details", gh_text)
+        self.assertEqual(gh_imgs, [])
+
+        rd = BeautifulSoupScraper("https://www.reddit.com/r/python/comments/xyz/post/", session=FakeSession())
+        rd_text, _, rd_title = rd.scrape()
+        self.assertEqual(rd_title, "FastAPI tips")
+        self.assertIn("connection pooling", rd_text)
+
 
 if __name__ == "__main__":
     unittest.main()
