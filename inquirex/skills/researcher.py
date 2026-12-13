@@ -565,7 +565,7 @@ class ResearchConductor:
                     continue
                 src = str(doc.get("url") or "")
                 ttl = str(doc.get("title") or src)
-                direct_chunks.append(f"Source: {ttl} ({src})\n{raw[:8000]}")
+                direct_chunks.append(f"Source: {ttl} ({src})\n{raw[:4000]}")
             if direct_chunks:
                 context = direct_chunks + list(context or [])
 

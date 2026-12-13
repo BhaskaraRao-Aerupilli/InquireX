@@ -57,6 +57,15 @@ def _cap_context(context, max_chars: int = None):
     """Cap context length with balanced entity allocation to prevent exceeding LLM tokens-per-minute (TPM) limits."""
     if max_chars is None:
         max_chars = int(os.environ.get("MAX_CONTEXT_CHARS", "12000"))
+
+    # Non-ASCII scripts (Telugu, Hindi, CJK, etc.) tokenize ~2.5-3x denser per character than English.
+    sample = context if isinstance(context, str) else "\n".join(str(x) for x in (context or []))
+    if sample:
+        non_ascii = sum(1 for ch in sample[:4000] if ord(ch) > 127)
+        ratio = non_ascii / min(len(sample), 4000)
+        if ratio > 0.20:
+            max_chars = min(max_chars, max(3500, int(max_chars / (1.0 + 2.0 * ratio))))
+
     if isinstance(context, str):
         if len(context) <= max_chars:
             return context

@@ -337,6 +337,11 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         joined = "\n".join(ctx)
         self.assertIn("Ash and Alain battle with Greninja and Charizard", joined)
 
+    def test_cap_context_scales_down_for_dense_non_ascii_scripts(self):
+        telugu_text = ("పోకీమాన్ ఎపిసోడ్ విశ్లేషణ " * 400).strip()
+        capped = _cap_context(telugu_text, max_chars=12000)
+        self.assertLessEqual(len(capped), 6000)
+
 
 if __name__ == "__main__":
     unittest.main()
