@@ -306,6 +306,37 @@ class PromptGroundingAndRecallTests(unittest.TestCase):
         self.assertEqual(rd_title, "FastAPI tips")
         self.assertIn("connection pooling", rd_text)
 
+    def test_generic_prompt_with_youtube_url_preserves_video_context(self):
+        from unittest.mock import AsyncMock
+        from inquirex.skills.researcher import ResearchConductor
+
+        fake_researcher = type("R", (), {
+            "query": "about this link",
+            "verbose": False,
+            "websocket": None,
+            "query_domains": [],
+            "vector_store": None,
+            "scraper_manager": type("SM", (), {
+                "browse_urls": AsyncMock(return_value=[{
+                    "url": "https://www.youtube.com/watch?v=dekjXsxUZHE",
+                    "title": "Pokemon XYZ Episode 25 Research Battle",
+                    "raw_content": "Video Title: Pokemon XYZ Episode 25\nTranscript:\nAsh and Alain battle with Greninja and Charizard. " * 25,
+                }]),
+            })(),
+            "context_manager": type("CM", (), {
+                "get_similar_content_by_query": AsyncMock(return_value=[]),
+            })(),
+        })()
+        conductor = ResearchConductor(fake_researcher)
+        conductor._get_new_urls = AsyncMock(return_value=["https://www.youtube.com/watch?v=dekjXsxUZHE"])
+        conductor.plan_research = AsyncMock(return_value=["Pokemon XYZ Episode 25 summary"])
+
+        ctx = asyncio.run(conductor._get_context_by_urls(["https://www.youtube.com/watch?v=dekjXsxUZHE"]))
+        planned_arg = conductor.plan_research.call_args[0][0]
+        self.assertIn("Pokemon XYZ Episode 25 Research Battle", planned_arg)
+        joined = "\n".join(ctx)
+        self.assertIn("Ash and Alain battle with Greninja and Charizard", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

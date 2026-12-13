@@ -509,8 +509,17 @@ class ResearchConductor:
 
         sub_queries = []
         if scraped_content:
+            titles = [
+                str(doc.get("title") or "").strip()
+                for doc in scraped_content
+                if isinstance(doc, dict) and str(doc.get("title") or "").strip()
+            ]
+            planning_query = self.researcher.query
+            if titles:
+                title_hint = "; ".join(dict.fromkeys(titles))[:220]
+                planning_query = f"{self.researcher.query} — Source: {title_hint}"
             sub_queries = await self.plan_research(
-                self.researcher.query, getattr(self.researcher, "query_domains", None)
+                planning_query, getattr(self.researcher, "query_domains", None)
             )
             if self.researcher.verbose and sub_queries:
                 await stream_output(
@@ -542,6 +551,23 @@ class ResearchConductor:
             context = await self.researcher.context_manager.get_similar_content_by_query(
                 self.researcher.query, scraped_content
             )
+
+        # Ensure explicit source_urls content (e.g. YouTube transcripts or articles) is not lost
+        # when the user prompt is generic like "about this link" or "summarize this".
+        total_ctx_chars = sum(len(str(c)) for c in (context or []))
+        if scraped_content and total_ctx_chars < 2500:
+            direct_chunks = []
+            for doc in scraped_content:
+                if not isinstance(doc, dict):
+                    continue
+                raw = str(doc.get("raw_content") or "").strip()
+                if not raw:
+                    continue
+                src = str(doc.get("url") or "")
+                ttl = str(doc.get("title") or src)
+                direct_chunks.append(f"Source: {ttl} ({src})\n{raw[:8000]}")
+            if direct_chunks:
+                context = direct_chunks + list(context or [])
 
         return context
 
